@@ -1,123 +1,130 @@
-# Архитектура proxy hub
+# Architecture
 
-## Назначение
+English | [Русская версия](ARCHITECTURE.ru.md)
 
-Единый бинарник, который:
+## Purpose
 
-- принимает локальный трафик через несколько **входных интерфейсов**;
-- по **правилам селективной маршрутизации** (домены + IP/CIDR) направляет
-  каждое соединение в один из **выходных плагинов** (внешних прокси);
-- обновляет списки сайтов на ходу (hot reload, без перезапуска);
-- даёт минималистичный веб-интерфейс: индикаторы состояния, централизованные
-  логи, редактирование списков, генерация PAC.
+A single binary that:
 
-Работает на macOS/Windows/Linux — локально (личная машина) и на сервере
-(Linux, «в составе сайта»: Telegram WEB proxy для телефона).
+- accepts local traffic through several **inbound listeners**;
+- routes every connection, per **selective-routing rules** (domains +
+  IP/CIDR), into one of the **output plugins** (upstream proxies);
+- reloads rule lists on the fly (hot reload, no restart);
+- serves a minimalistic web admin UI: health indicators, centralized logs,
+  list editing, PAC generation.
+
+Runs on macOS/Windows/Linux — locally (a personal machine) and on a server
+(Linux, "as part of a site": Telegram WEB proxy for phones).
 
 ```
-                       ┌────────────────────────────────────────────┐
- telegram (Android) ───┤ mtproto (:31783)  ──┐                      │
- Telegram Desktop WEB ─┤ tgweb (:31880) ─────┤                      │
- браузер/CLI ──────────┤ http (:31781)       │  ROUTER              │──┐
- браузер/CLI ──────────┤ socks5 (:31782)     │  ┌──────────────┐    │  │
-                       │                     │  │ домены        │    │  ▼
- админка ──────────────┤ admin (:31780)      │  │ CIDR (telegram)│   │ выходные плагины
-                       └─────────────────────┘  └──────────────┘    │  ├─ direct
-                                                                │    │  ├─ bearer     (HTTP-прокси с Bearer)
-                                                                │    │  ├─ kerberos   (SPNEGO через curl)
-                                                                │    │  ├─ vless      (+Reality)
-                                                                └────┤  └─ amneziawg  (userspace, без tun)
-                                                                     └──> интернет
+                        ┌────────────────────────────────────────────┐
+ telegram (Android) ────┤ mtproto (:31783)  ──┐                      │
+ Telegram Desktop WEB ──┤ tgweb (:31880) ─────┤                      │
+ browser/CLI ───────────┤ http (:31781)       │  ROUTER              │──┐
+ browser/CLI ───────────┤ socks5 (:31782)     │  ┌───────────────┐   │  │
+                        │                     │  │ domain rules  │   │  ▼
+ admin UI ──────────────┤ admin (:31780)      │  │ CIDR (telegram)│  │  output plugins
+                        └─────────────────────┘  └───────────────┘   │  ├─ direct
+                                                                 │   │  ├─ bearer     (HTTP proxy with Bearer)
+                                                                 │   │  ├─ kerberos   (SPNEGO via curl)
+                                                                 │   │  ├─ vless      (+Reality)
+                                                                 └───┤  └─ amneziawg  (userspace, no tun)
+                                                                     └──> internet
 ```
 
-## Входные интерфейсы
+## Inbound listeners
 
-| Тип | Назначение | Особенности |
+| Type | Purpose | Notes |
 |---|---|---|
-| `http` | HTTP-прокси (CONNECT + абсолютный URI) | обычный браузерный прокси |
-| `socks5` | SOCKS5 (RFC 1928), опц. авторизация | домены передаются на выход как есть (**remote DNS** — локальный DNS не участвует) |
-| `mtproto` | MTProto proxy для Telegram (библиотека mtglib) | ee-секрет (faketls); DC-трафик маршрутизируется правилами по IP |
-| `tgweb` | Telegram WEB proxy (Desktop 7.1+/Android) | MTProto внутри настоящего HTTPS/WSS-сайта; нужен домен + TLS; релей в `mtproto`-слушатель |
+| `http` | HTTP proxy (CONNECT + absolute URI) | the usual browser proxy |
+| `socks5` | SOCKS5 (RFC 1928), optional auth | domains are passed to the upstream as-is (**remote DNS** — the local resolver never sees them) |
+| `mtproto` | MTProto proxy for Telegram (mtglib) | ee-secret (faketls); DC traffic is routed by IP rules |
+| `tgweb` | Telegram WEB proxy (Desktop 7.1+/Android) | MTProto multiplexed inside a real HTTPS/WSS site; needs a domain + TLS; relays into the `mtproto` listener |
 
-### Telegram WEB proxy — почему отдельный слушатель
+### Telegram WEB proxy — why a separate listener
 
-Telegram добавил тип прокси `WEB`: клиент открывает **настоящий сайт в
-WebView** (обычный браузерный TLS — цензору нечего фингерпринтить), а
-MTProxy-трафик мультиплексируется внутри WebSocket-носителя. Протокол
-(`PROTOCOL.md` проекта telegramdesktop/tproxy-server, v1):
+Telegram introduced the `WEB` proxy type: the client opens a **real site in
+a WebView** (plain browser TLS — nothing for a censor to fingerprint) and
+multiplexes MTProxy traffic inside a WebSocket carrier. The protocol
+(`PROTOCOL.md` of the telegramdesktop/tproxy-server project, v1):
 
-- `bridge = base64url(HMAC-SHA256(key=секрет, "tdesktop-web-proxy-bridge-v1\n" + host))`
-- `GET /?bridge=<capability>` → одноразовая bridge-страница (CSP по спеке)
-- `POST /api/v1/session` (Bearer bootstrap, тело = HELLO) → WELCOME + session token
-- `WSS /api/v1/ws` (`Sec-WebSocket-Protocol: tproxy-v1.<token>`) → кадры
+- `bridge = base64url(HMAC-SHA256(key=secret, "tdesktop-web-proxy-bridge-v1\n" + host))`
+- `GET /?bridge=<capability>` → one-time bridge page (CSP per spec)
+- `POST /api/v1/session` (Bearer bootstrap, body = HELLO) → WELCOME + session token
+- `WSS /api/v1/ws` (`Sec-WebSocket-Protocol: tproxy-v1.<token>`) → frames
   `type:u8 | stream:u24 | len:u32` (OPEN/DATA/CLOSE/WINDOW/PING/PONG/HELLO/WELCOME/BYE)
-- релей разводит логические потоки в mtproto-слушатель (`ServeConn`)
+- the relay fans logical streams out into the `mtproto` listener (`ServeConn`)
 
-TLS — три режима (`tls.mode`): `external` (nginx/caddy снаружи), `acme`
-(встроенный Let's Encrypt, нужен :80), `cert` (свои PEM-файлы). Переключается
-в конфиге без смены кода.
+TLS has three modes (`tls.mode`): `external` (nginx/caddy in front), `acme`
+(built-in Let's Encrypt, needs :80), `cert` (own PEM files). Switched in
+config, no code changes.
 
-## Выходные плагины
+## Output plugins
 
-Общий интерфейс: `DialContext(ctx, network, host:port)`. Домены передаются
-удалённой стороне на резолв (кроме amneziawg — резолвит через туннель,
-DNS-сервер из конфига, чтобы не зависеть от «отравленного» локального DNS).
+Common interface: `DialContext(ctx, network, host:port)`. Domains are
+resolved by the remote side — except amneziawg, which resolves through the
+tunnel (DNS servers from config) to stay independent of a poisoned local
+resolver.
 
-| Плагин | Что делает |
+| Plugin | What it does |
 |---|---|
-| `direct` | прямое соединение |
-| `bearer` | CONNECT к HTTP-прокси + `Proxy-Authorization: Bearer <token>`. Токен из `token_command`/`token_env`/`token_file` (в конфиге НЕ хранится). Кэш 60с, при 407 — обновление и ретрай |
-| `kerberos` | SPNEGO: токен добывается `curl --proxy-negotiate` (парсинг verbose-вывода регэкспом), затем сырой CONNECT с `Proxy-Authorization: Negotiate`. На challenge — повтор той же попытки. Нужен `kinit`/доменная сессия |
-| `vless` | VLESS-фрейминг + REALITY-рукопожатие (uTLS-отпечаток, authKey = HKDF-SHA256(X25519), AES-GCM в session_id). **flow не реализован** — сознательно: vision-flow несовместим с MTProto |
-| `amneziawg` | AmneziaWG (обфусцированный WireGuard) через amneziawg-go/v3 **в userspace** (gVisor netstack). Системных tun-интерфейсов и маршрутов НЕ создаёт — совместимо с tailscale |
+| `direct` | direct connection |
+| `bearer` | CONNECT to an HTTP proxy + `Proxy-Authorization: Bearer <token>`. Token comes from `token_command`/`token_env`/`token_file` (never stored in the config). 60s cache; on 407 — refresh and retry |
+| `kerberos` | SPNEGO: the token is obtained via `curl --proxy-negotiate` (verbose output parsed with a regex), then a raw CONNECT with `Proxy-Authorization: Negotiate`. Re-runs the attempt on challenge. Needs `kinit`/domain session |
+| `vless` | VLESS framing + REALITY handshake (uTLS fingerprint, authKey = HKDF-SHA256(X25519), AES-GCM in session_id). **flow is not implemented** — deliberately: vision-flow is incompatible with MTProto |
+| `amneziawg` | AmneziaWG (obfuscated WireGuard) via amneziawg-go/v3 **in userspace** (gVisor netstack). Creates NO tun interfaces or routes — coexists with Tailscale |
 
-## Роутер
+## Router
 
-- Правила: `type: domain` (суффиксное совпадение, как в старом PAC) и
-  `type: cidr` (для Telegram-клиентов — они ходят в DC **по IP**, доменные
-  правила их не ловят).
-- Каждому правилу назначен свой output; непопавшее — `router.default`.
-- **Hot reload**: файлы правил опрашиваются раз в `poll_interval`, таблица
-  заменяется атомарно (`atomic.Pointer`). Также: кнопка в админке
-  (`POST /api/reload`) и сохранение через `POST /api/rules/save`.
-- Telegram CIDR скачивается с `core.telegram.org/resources/cidr.txt`
-  (`auto_fetch: true`) и обновляется ежедневно.
+- Rule types: `type: domain` (suffix match: the rule matches the domain and
+  any subdomain) and `type: cidr` (for Telegram clients — they connect to
+  DCs **by IP**, so domain rules can't catch them).
+- Every rule maps to its own output; unmatched traffic goes to
+  `router.default`.
+- **Hot reload**: rule files are polled every `poll_interval`; the table is
+  swapped atomically (`atomic.Pointer`). Also: a button in the admin UI
+  (`POST /api/reload`) and saving via `POST /api/rules/save`.
+- The Telegram CIDR list is fetched from
+  `core.telegram.org/resources/cidr.txt` (`auto_fetch: true`) and refreshed
+  daily.
 
-## Админка
+## Admin UI
 
-Одна страница, встроенная в бинарник (строковая константа в
-`internal/hub/web.go`), без зависимостей:
+A single page embedded in the binary (a string constant in
+`internal/hub/web.go`), no dependencies:
 
-- индикатор: все слушатели подняты? (зелёный/красный);
-- таблицы слушателей и выходных плагинов (здоров, дозвоны, ошибки);
-- правила маршрутизации и редактор файлов списков (сохранение = hot reload);
-- живые логи через SSE (+кольцевой буфер 4096 записей при открытии);
-- tg-ссылки (`tg://proxy…`, `https://t.me/webproxy…`) и генерация PAC
-  (преемник gen-pac.sh: домены массивом + CIDR через `dnsResolve/isInNet`).
+- indicator: are all listeners up? (green/red);
+- tables of listeners and output plugins (health, dials, errors);
+- routing rules and a rule-file editor (saving triggers hot reload);
+- live logs over SSE (plus a 4096-entry ring buffer replayed on open);
+- tg links (`tg://proxy…`, `https://t.me/webproxy…`) and PAC generation
+  (domain list + CIDR via `dnsResolve/isInNet`).
 
-Авторизация: `admin.token` (Bearer или `?token=`). Токен проверяется ВСЕГДА,
-в том числе с 127.0.0.1 (за реверс-прокси на той же машине все запросы
-приходят с loopback — исключение обнулило бы защиту); сравнение constant-time.
-Не-loopback `admin.listen` без токена (≥16 символов) — хаб не стартует;
-пустой токен допустим только при loopback-listen.
+Auth: `admin.token` (Bearer or `?token=`). The token is checked ALWAYS,
+including from 127.0.0.1 (behind a reverse proxy on the same machine every
+request arrives from loopback — an exemption would void the protection);
+comparison is constant-time. A non-loopback `admin.listen` without a token
+(≥16 chars) prevents startup; an empty token is allowed only for
+loopback-listen.
 
-## Безопасность
+## Security
 
-- Токены/ключи НЕ хранятся в конфиге-файле репозитория: bearer — через
-  Keychain/Credential Manager (`token_command`), mtproto/tgweb секреты — в
-  локальном `config.yaml` (в `.gitignore`).
-- Authorization-заголовки никогда не логируются; токен в логах — только
-  sha256-отпечаток.
-- `allow_private: false` (по умолчанию) запрещает целям в приватных сетях —
-  защита от пивота, когда hub слушает `0.0.0.0` на сервере (важно: 100.64/10 —
-  tailnet — тоже закрыт).
+- Tokens/keys are never stored in repository config files: bearer tokens go
+  through Keychain/Credential Manager (`token_command`); mtproto/tgweb
+  secrets live in the local `config.yaml` (`.gitignore`d).
+- Authorization headers are never logged; tokens appear in logs only as a
+  sha256 prefix.
+- `allow_private: false` (default) blocks destinations in private networks —
+  anti-pivot protection when the hub listens on `0.0.0.0` on a server
+  (note: 100.64/10 — the CGNAT range used by Tailscale — is blocked too).
 
-## Уроки, учтённые в архитектуре (из практики эксплуатации)
+## Lessons baked into the architecture
 
-1. **Не совмещать tun-стеки** — AWG-плагин работает в userspace netstack,
-   маршруты не трогает.
-2. **vision-flow ≠ MTProto** — vless-плагин без flow, для Telegram годится.
-3. **DNS 1.1.1.1 отравлен локальным провайдером** — remote DNS для socks5,
-   туннельный DNS для amneziawg.
-4. **Reality minClientVer** — клиент шлёт версию 1.0.1 в session_id (сервер
-   пользователя имеет minClientVer="1.0.0").
+1. **Don't mix tun stacks** — the AWG plugin runs on a userspace netstack
+   and never touches system routes.
+2. **vision-flow ≠ MTProto** — the vless plugin ships without flow, which
+   keeps it Telegram-compatible.
+3. **Local DNS can be poisoned** — remote DNS for socks5, tunneled DNS for
+   amneziawg.
+4. **Reality minClientVer** — the client sends version 1.0.1 in session_id
+   (the reference server has minClientVer="1.0.0").

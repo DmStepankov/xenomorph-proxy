@@ -149,7 +149,7 @@ curl -N http://127.0.0.1:31780/api/logs   # поток логов (SSE)
 
 ## Документация
 
-- [Обзор архитектуры](ARCHITECTURE.md)
+- [Обзор архитектуры](ARCHITECTURE.ru.md)
 - [Справочник конфигурации](../configs/config.example.yaml)
 - [Spec-driven development](../openspec/) — проект разрабатывается
   спека-first с ИИ-агентами: фича начинается с предложения
