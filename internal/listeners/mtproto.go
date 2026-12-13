@@ -79,13 +79,36 @@ func (m *mtprotoListener) Run(ctx context.Context) error {
 }
 
 // tgLink возвращает клиентскую ссылку tg://proxy для конфигурации приложения.
+// При бинде на все интерфейсы/loopback реклама нулей или 127.0.0.1 клиенту
+// бесполезна — подставляем адрес интерфейса с маршрутом наружу.
 func (m *mtprotoListener) tgLink(host string) string {
 	server := m.cfg.Listen
 	if host != "" {
 		server = host
 	}
-	return fmt.Sprintf("tg://proxy?server=%s&port=%s&secret=%s",
-		strings.Split(server, ":")[0], strings.Split(server, ":")[1], m.secret)
+	parts := strings.Split(server, ":")
+	serverHost, port := parts[0], parts[1]
+	switch serverHost {
+	case "", "0.0.0.0", "::", "127.0.0.1", "localhost":
+		if ip, ok := outboundIP(); ok {
+			serverHost = ip
+		}
+	}
+	return fmt.Sprintf("tg://proxy?server=%s&port=%s&secret=%s", serverHost, port, m.secret)
+}
+
+// outboundIP — локальный адрес интерфейса с маршрутом наружу (UDP, пакет
+// не отправляется).
+func outboundIP() (string, bool) {
+	c, err := (&net.Dialer{Timeout: 2 * time.Second}).Dial("udp", "8.8.8.8:53")
+	if err != nil {
+		return "", false
+	}
+	defer c.Close()
+	if ua, ok := c.LocalAddr().(*net.UDPAddr); ok {
+		return ua.IP.String(), true
+	}
+	return "", false
 }
 
 // --- routedNetwork: mtglib.Network поверх роутера ---

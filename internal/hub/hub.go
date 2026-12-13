@@ -33,8 +33,8 @@ import (
 var declaredTelegramCIDRs = []string{
 	"149.154.160.0/20", // DC1–DC4 (v4 целиком)
 	"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.56.0/22",
-	"95.161.64.0/20",  // AGH
-	"194.221.250.0/24", // новые DC (2025+)
+	"95.161.64.0/20",                                                // AGH
+	"194.221.250.0/24",                                              // новые DC (2025+)
 	"2001:67c:4e8::/48", "2001:b28:f23d::/48", "2001:b28:f23f::/48", // v6
 }
 
@@ -70,7 +70,7 @@ func New(cfgPath string) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	root.Named("hub").Infof("конфиг: %s", cfgPath)
+	root.Named("hub").Infof("xenomorph-proxy v.%s стартует, конфиг: %s", version, cfgPath)
 
 	h := &Hub{
 		cfg:       cfg,
@@ -122,7 +122,7 @@ func New(cfgPath string) (*Hub, error) {
 				return target
 			}
 			// mtproto не найден — релей работать не будет
-			h.root.Named("tgweb." + lc.Name).Errorf("mtproto-слушатель %q не найден", lc.MTProto)
+			h.root.Named("tgweb."+lc.Name).Errorf("mtproto-слушатель %q не найден", lc.MTProto)
 			return nil
 		}
 		l, err := listeners.NewTGWeb(lc, root, ref)
