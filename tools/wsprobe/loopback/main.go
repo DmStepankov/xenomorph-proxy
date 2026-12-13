@@ -5,8 +5,8 @@
 // таймстампом и размером — видно, на каком сообщении встаёт поток.
 //
 // Изоляция звеньев (кейс 13.12.2026):
-//   - зонд с мака через CF  — мак↔CF↔origin
-//   - зонд с vps-main через CF  — исключает мак и ТСПУ
+//   - зонд с клиента через CDN — клиент↔CDN↔origin
+//   - зонд с сервера через CDN — исключает клиента и национальный фильтр
 //   - ЗДЕСЬ (loopback)      — исключает и CF: остаётся только wstun-релей
 //
 // Переменные окружения:
@@ -22,7 +22,7 @@
 //   SNI     — ServerName для TLS к wstun (по умолчанию t1.example.com)
 //   N       — попыток (по умолчанию 3)
 //
-// Запуск на vps-main (сборка на маке: CGO_ENABLED=0 GOOS=linux GOARCH=amd64):
+// Запуск на сервере (сборка на любой машине с Go: CGO_ENABLED=0 GOOS=linux GOARCH=amd64):
 //   go build -o /tmp/loopprobe ./tools/wsprobe/loopback && scp … &&:
 //   export TOKEN=$(tr -d '[:space:]' < wss.token); TARGET=duckduckgo.com:443 ./loopprobe
 package main
