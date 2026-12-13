@@ -7,6 +7,7 @@ package hub
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"image"
 	"image/color"
@@ -49,7 +50,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	// в шапке — только огонёк (иконка), без текстового тайтла
 	systray.SetTitle("") // сброс возможного тайтла: ячейка айтема — только иконка
 	systray.SetTooltip("xenomorph-proxy")
-	systray.SetIcon(h.trayIcon())
+	h.traySetIcon(h.trayIcon())
 
 	h.trayMux.Lock()
 	h.trayPlugins = make(map[string]*systray.MenuItem)
@@ -152,15 +153,15 @@ func (h *Hub) trayRefresh(mStatus *systray.MenuItem) {
 	}
 	if gaps := h.TelegramGaps(); down == 0 && len(gaps) > 0 {
 		mStatus.SetTitle(fmt.Sprintf("🟡 телеграм-список неполон: %s", strings.Join(gaps, ", ")))
-		systray.SetIcon(h.trayIconColor(color.RGBA{210, 153, 34, 255}))
+		h.traySetIcon(h.trayIconColor(color.RGBA{210, 153, 34, 255}))
 		systray.SetTooltip("xenomorph-proxy: заявленные TG-подсети не покрыты CIDR-списком")
 	} else if down > 0 {
 		mStatus.SetTitle(fmt.Sprintf("🔴 слушателей down: %d", down))
-		systray.SetIcon(h.trayIconColor(color.RGBA{248, 81, 73, 255}))
+		h.traySetIcon(h.trayIconColor(color.RGBA{248, 81, 73, 255}))
 		systray.SetTooltip(fmt.Sprintf("xenomorph-proxy: слушателей down: %d", down))
 	} else {
 		mStatus.SetTitle("🟢 все слушатели подняты")
-		systray.SetIcon(h.trayIconColor(color.RGBA{63, 185, 80, 255}))
+		h.traySetIcon(h.trayIconColor(color.RGBA{63, 185, 80, 255}))
 		systray.SetTooltip("xenomorph-proxy: все слушатели подняты")
 	}
 	// пометки плагинов тумблерами
@@ -191,6 +192,36 @@ func revealLogFile(path string) {
 	default:
 		_ = exec.Command("xdg-open", path).Start()
 	}
+}
+
+// traySetIcon ставит иконку семафора. На Windows systray скармливает байты
+// LoadImageW (LR_LOADFROMFILE), а тот понимает только ICO — PNG оборачиваем
+// в ICO-контейнер (PNG-запись допустима на Vista+).
+func (h *Hub) traySetIcon(png []byte) {
+	if runtime.GOOS == "windows" {
+		png = pngAsICO(png)
+	}
+	systray.SetIcon(png)
+}
+
+// pngAsICO упаковывает один PNG в ICO-контейнер (ICONDIR + ICONDIRENTRY +
+// PNG-данные). Запись PNG в ICO официально поддержана начиная с Vista.
+func pngAsICO(png []byte) []byte {
+	var b bytes.Buffer
+	binary.Write(&b, binary.LittleEndian, uint16(0)) // reserved
+	binary.Write(&b, binary.LittleEndian, uint16(1)) // type: icon
+	binary.Write(&b, binary.LittleEndian, uint16(1)) // count
+	// ICONDIRENTRY: канвас 32×32 (0 означал бы 256)
+	b.WriteByte(32)                                   // width
+	b.WriteByte(32)                                   // height
+	b.WriteByte(0)                                    // палитра
+	b.WriteByte(0)                                    // reserved
+	binary.Write(&b, binary.LittleEndian, uint16(1))  // planes
+	binary.Write(&b, binary.LittleEndian, uint16(32)) // bpp
+	binary.Write(&b, binary.LittleEndian, uint32(len(png)))
+	binary.Write(&b, binary.LittleEndian, uint32(22)) // смещение данных
+	b.Write(png)
+	return b.Bytes()
 }
 
 // trayIconColor рисует круг-семафор 32×32 в PNG (без файлов-ассетов).
