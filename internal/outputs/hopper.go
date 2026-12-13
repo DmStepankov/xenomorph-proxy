@@ -1,15 +1,17 @@
-// Hopper — ротация транспортных фронтов (ППРЧ: псевдослучайная перестройка
-// «несущей»). ТСПУ работает фазовой whitelist-классификацией (замеры 10–11.12):
-// в тёмной фазе задушен целиком TCP/UDP к прямому IP, в светлой — проходит.
-// Плагин держит N транспортов (vless/amneziawg/direct — «фронты») и выбирает
-// несущую на dial по детерминированному расписанию из общего секрета:
+// Hopper — rotation of transport fronts (frequency-hopping schedule:
+// pseudorandom retuning of the "carrier"). TSPU works with phase-based
+// whitelist classification (measurements 10–11.12): in the dark phase, all
+// TCP/UDP to a direct IP is throttled; in the light phase, it passes. The
+// plugin holds N transports (vless/amneziawg/direct — "fronts") and picks the
+// carrier per dial according to a deterministic schedule derived from a shared secret:
 //
-//	counter = unix-время / slot;  idx = HMAC-SHA256(secret, counter) mod N
+//	counter = unix time / slot;  idx = HMAC-SHA256(secret, counter) mod N
 //
-// Расписание одностороннее — фронты терминируются на нашем сервере, обмена
-// с ним не нужно. Ошибка активного фронта — немедленный сдвиг к следующему
-// по порядку расписания; фоновая проба возвращает ротацию, когда окно фронта
-// открылось. Прилипание к удачному фронту действует внутри слота, не навсегда.
+// The schedule is one-way — the fronts terminate on our server, no exchange
+// with it is needed. An error on the active front means an immediate shift to
+// the next in schedule order; a background probe returns rotation once the
+// front's window has opened. Sticking to a successful front holds within a
+// slot, not forever.
 package outputs
 
 import (
@@ -31,16 +33,16 @@ import (
 )
 
 const (
-	defaultHopSlot        = 10 * time.Minute // период ротации
-	defaultHopProbeTarget = "example.com:80" // цель фоновой пробы
-	hopAttemptTimeout     = 2 * time.Second  // попытка на фронт (как dialAttemptTimeout)
-	hopProbeInterval      = time.Minute      // период фоновой пробы; горизонт «свежести» ошибки
+	defaultHopSlot        = 10 * time.Minute // rotation period
+	defaultHopProbeTarget = "example.com:80" // background probe target
+	hopAttemptTimeout     = 2 * time.Second  // one attempt per front (like dialAttemptTimeout)
+	hopProbeInterval      = time.Minute      // background probe period; the "freshness" horizon of an error
 )
 
-// hopperFront — фронт: транспорт + имя (для логов) + тумблер + уровень.
+// hopperFront — a front: transport + name (for logs) + toggle + level.
 type hopperFront struct {
 	name     string
-	priority int // 0 = рабочий уровень; больше = деградационный запас
+	priority int // 0 = the working level; higher = degradation fallback
 	out      router.Output
 	enabled  bool
 }
@@ -53,21 +55,22 @@ type hopperOutput struct {
 	fronts      []hopperFront
 
 	mu         sync.Mutex
-	lastChoice int         // последний выбранный фронт (для причин смены)
-	errAt      []time.Time // метки последних ошибок фронтов (zero = нет)
+	lastChoice int         // last selected front (for change reasons)
+	errAt      []time.Time // timestamps of the fronts' last errors (zero = none)
 
 	dials     atomic.Uint64
 	failed    atomic.Uint64
-	lastError atomic.Value // string — последняя общая ошибка
+	lastError atomic.Value // string — the last overall error
 	lastErrAt atomic.Value // time.Time
 
 	log       *logx.Logger
 	probeOnce sync.Once
-	nowFn     func() time.Time // тестируемость
+	nowFn     func() time.Time // for testability
 }
 
-// newHopper строит детей существующими builder'ами; валидация секрета/слота/
-// состава фронтов продублирована здесь (builder = вторая линия после config.Validate).
+// newHopper builds the children with the existing builders; validation of the
+// secret/slot/front set is duplicated here (the builder is the second line of
+// defense after config.Validate).
 func newHopper(cfg config.OutputConfig, log *logx.Logger) (*hopperOutput, error) {
 	if cfg.Hop.Secret == "" {
 		return nil, fmt.Errorf("не задан hop.secret")
@@ -129,7 +132,7 @@ func newHopper(cfg config.OutputConfig, log *logx.Logger) (*hopperOutput, error)
 func (h *hopperOutput) Name() string { return h.name }
 func (h *hopperOutput) Kind() string { return "hopper" }
 
-// hopIndex — детерминированный индекс фронта слота из секрета и счётчика.
+// hopIndex — the deterministic front index of a slot, from the secret and counter.
 func hopIndex(secret string, counter uint64, n int) int {
 	mac := hmac.New(sha256.New, []byte(secret))
 	var b [8]byte
@@ -138,20 +141,20 @@ func hopIndex(secret string, counter uint64, n int) int {
 	return int(binary.BigEndian.Uint32(mac.Sum(nil)[:4]) % uint32(n))
 }
 
-// slotCounter — счётчик слотов расписания.
+// slotCounter — the schedule's slot counter.
 func (h *hopperOutput) slotCounter(now time.Time) int64 {
 	return now.Unix() / int64(h.slot.Seconds())
 }
 
-// freshErr — у фронта свежая ошибка (проба ещё не подтвердила жизнь).
+// freshErr — the front has a fresh error (the probe has not yet confirmed liveness).
 func (h *hopperOutput) freshErr(i int) bool {
 	t := h.errAt[i]
 	return !t.IsZero() && h.nowFn().Sub(t) < hopProbeInterval
 }
 
-// dialOrder — порядок перебора фронтов: уровни по возрастанию priority,
-// внутри уровня — вращение по расписанию (фронт слота первым). Выведенные
-// (disabled) фронты не участвуют.
+// dialOrder — the order fronts are tried in: levels by ascending priority,
+// within a level — rotation per the schedule (the slot's front first). Retired
+// (disabled) fronts do not participate.
 func (h *hopperOutput) dialOrder(counter int64) []int {
 	var priorities []int
 	seen := map[int]bool{}
@@ -178,9 +181,9 @@ func (h *hopperOutput) dialOrder(counter int64) []int {
 	return order
 }
 
-// selectFront — фронт для dial: первый живой (без свежей ошибки) в порядке
-// dialOrder. Прилипание внутри слота — автоматически (порядок детерминирован
-// слотом). Возврат: (индекс, сменился ли относительно прошлого dial'а, причина).
+// selectFront — the front to dial: the first live one (no fresh error) in
+// dialOrder order. Sticking within a slot is automatic (the order is deterministic
+// per slot). Returns: (index, whether it changed since the last dial, reason).
 func (h *hopperOutput) selectFront(now time.Time) (int, bool, string) {
 	order := h.dialOrder(h.slotCounter(now))
 	idx := order[0]
@@ -218,8 +221,8 @@ func (h *hopperOutput) DialContext(ctx context.Context, network, addr string) (n
 	}
 
 	order := h.dialOrder(h.slotCounter(h.nowFn()))
-	// живые фронты — первыми; со свежими ошибками — в конце (всё равно
-	// попробуем: метка ошибки = подсказка, не приговор)
+	// live fronts first; those with fresh errors go last (we still try
+	// them: an error mark is a hint, not a verdict)
 	var fresh, stale []int
 	for _, i := range order {
 		if h.freshErr(i) {
@@ -256,7 +259,7 @@ func (h *hopperOutput) DialContext(ctx context.Context, network, addr string) (n
 	return nil, fmt.Errorf("hopper %q: %s", h.name, strings.Join(errs, "; "))
 }
 
-// startProbe — планировщик фоновой пробы (лениво при первом dial'е).
+// startProbe — the background probe scheduler (lazy, on the first dial).
 func (h *hopperOutput) startProbe() {
 	h.probeOnce.Do(func() {
 		go func() {
@@ -269,8 +272,8 @@ func (h *hopperOutput) startProbe() {
 	})
 }
 
-// probeFronts — проба фронтов со свежими ошибками: dial+close к probe_target.
-// Успех сбрасывает метку ошибки — на границе слота ротация вернётся сама.
+// probeFronts — probes the fronts with fresh errors: dial+close to probe_target.
+// Success clears the error mark — at the slot boundary rotation returns on its own.
 func (h *hopperOutput) probeFronts() {
 	for i, f := range h.fronts {
 		if !f.enabled || !h.freshErr(i) {
@@ -288,7 +291,7 @@ func (h *hopperOutput) probeFronts() {
 	}
 }
 
-// Healthy — жив хотя бы один включённый фронт без свежей ошибки.
+// Healthy — at least one enabled front without a fresh error is alive.
 func (h *hopperOutput) Healthy() bool {
 	for i := range h.fronts {
 		if h.fronts[i].enabled && !h.freshErr(i) {
@@ -298,7 +301,7 @@ func (h *hopperOutput) Healthy() bool {
 	return false
 }
 
-// LastError — общая ошибка + свежие ошибки фронтов (для /api/status).
+// LastError — the overall error + the fresh front errors (for /api/status).
 func (h *hopperOutput) LastError() string {
 	if msg, ok := h.lastError.Load().(string); ok {
 		if t, _ := h.lastErrAt.Load().(time.Time); !t.IsZero() && h.nowFn().Sub(t) < hopProbeInterval {

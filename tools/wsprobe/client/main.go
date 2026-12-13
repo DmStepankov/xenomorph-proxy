@@ -1,21 +1,24 @@
-// wsprobe-client — сквозной зонд wss-фронта ЧЕРЕЗ СОБСТВЕННЫЙ КОД ХАБА
-// (outputs.NewWSS → wsNetConn). Проверяет именно тот путь, которым ходит
-// реальный хаб: dial tcp4 → TLS к CF → upgrade с токеном → кадр-адрес →
-// TLS-до-цели сквозь туннель → HTTP-запрос.
+// wsprobe-client — an end-to-end probe of the wss front THROUGH THE HUB'S
+// OWN CODE (outputs.NewWSS → wsNetConn). It checks exactly the path the real
+// hub takes: dial tcp4 → TLS to CF → upgrade with token → address frame →
+// TLS-to-target through the tunnel → HTTP request.
 //
-// Случай 13.12.2026: туннели устанавливались, а данные умирали в середине
-// (50%→0%) — корень: wsNetConn.Read читал WS-сообщение одним r.Read,
-// недочитанный хвост gorilla выбрасывает при следующем NextReader. Фикс —
-// дочитывать сообщение в буфер (wsnetconn.go). Этот зонд — регресс-тест.
+// Case of 13.12.2026: tunnels were established but data died mid-stream
+// (50%→0%) — root cause: wsNetConn.Read consumed the WS message with a
+// single r.Read, and gorilla discards the unread tail on the next
+// NextReader. The fix is to finish reading the message into a buffer
+// (wsnetconn.go). This probe is the regression test.
 //
-// Переменные окружения:
-//   WSS_URL  — wss://t1.example.net:2096/<токен>  (обязательно)
-//   TARGET   — цель "host:port" (по умолчанию www.cloudflare.com:443)
-//   N        — число попыток (по умолчанию 10)
+// Environment variables:
 //
-// Пример (токен не светить в шелл-историю — читать из конфига):
-//   WSS_URL=$(awk '/url: wss:/{print $2}' ~/.config/xenomorph-proxy/config.yaml | head -1) \
-//   TARGET=duckduckgo.com:443 go run ./tools/wsprobe/client
+//	WSS_URL  — wss://t1.example.net:2096/<token>  (required)
+//	TARGET   — the target "host:port" (default www.cloudflare.com:443)
+//	N        — number of attempts (default 10)
+//
+// Example (keep the token out of shell history — read it from the config):
+//
+//	WSS_URL=$(awk '/url: wss:/{print $2}' ~/.config/xenomorph-proxy/config.yaml | head -1) \
+//	TARGET=duckduckgo.com:443 go run ./tools/wsprobe/client
 package main
 
 import (
@@ -65,7 +68,7 @@ func main() {
 	ok, fail := 0, 0
 	for i := 0; i < n; i++ {
 		t0 := time.Now()
-		// дедлайн диала = бюджет попытки hopper'а (hopAttemptTimeout)
+		// dial deadline = the hopper's per-attempt budget (hopAttemptTimeout)
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		conn, derr := out.DialContext(ctx, "tcp", target)
 		cancel()

@@ -1,5 +1,5 @@
-// Package hub — сборка и жизненный цикл: конфиг → outputs → router → listeners
-// → admin. Отслеживает файлы правил и выполняет hot-reload без перезапуска.
+// Package hub — assembly and lifecycle: config → outputs → router → listeners
+// → admin. Watches rule files and performs hot-reload without a restart.
 package hub
 
 import (
@@ -25,20 +25,20 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// declaredTelegramCIDRs — минимальный набор подсетей, заявленных Telegram
-// (классические DC + подсеть AGH + новые DC 194.221.250.0/24, которых долго
-// не было в официальном cidr.txt). Проверка покрытия: если заявленная
-// подсеть не покрыта ни одним CIDR-правилом — предупреждение в лог/трей.
-// Официальный список регулярно отстаёт от фактической инфраструктуры ТГ.
+// declaredTelegramCIDRs — the minimal set of subnets announced by Telegram
+// (classic DCs + the AGH subnet + the new DCs 194.221.250.0/24, which were
+// missing from the official cidr.txt for a long time). Coverage check: if an
+// announced subnet is not covered by any CIDR rule — warning in log/tray.
+// The official list regularly lags behind Telegram's actual infrastructure.
 var declaredTelegramCIDRs = []string{
-	"149.154.160.0/20", // DC1–DC4 (v4 целиком)
+	"149.154.160.0/20", // DC1–DC4 (entire v4 block)
 	"91.108.4.0/22", "91.108.8.0/22", "91.108.12.0/22", "91.108.16.0/22", "91.108.56.0/22",
 	"95.161.64.0/20",                                                // AGH
-	"194.221.250.0/24",                                              // новые DC (2025+)
+	"194.221.250.0/24",                                              // new DCs (2025+)
 	"2001:67c:4e8::/48", "2001:b28:f23d::/48", "2001:b28:f23f::/48", // v6
 }
 
-// Hub — работающий экземпляр прокси-хаба.
+// Hub — a running instance of the proxy hub.
 type Hub struct {
 	cfg       *config.Config
 	cfgPath   string
@@ -48,15 +48,15 @@ type Hub struct {
 	listeners []listeners.Listener
 	byName    map[string]listeners.Listener
 
-	ruleFiles map[string]bool // файлы правил для наблюдения
+	ruleFiles map[string]bool // rule files to watch
 	adminSrv  *Admin
-	tgGaps    atomic.Value // []string — заявленные TG-подсети, не покрытые списком
+	tgGaps    atomic.Value // []string — announced TG subnets not covered by the list
 
 	trayMux     sync.Mutex
-	trayPlugins map[string]*systray.MenuItem // тумблеры трея (имя → пункт)
+	trayPlugins map[string]*systray.MenuItem // tray toggles (name → item)
 }
 
-// New разбирает конфиг и собирает все компоненты (без запуска).
+// New parses the config and assembles all components (without starting).
 func New(cfgPath string) (*Hub, error) {
 	cfg, err := config.Load(cfgPath)
 	if err != nil {
@@ -80,7 +80,7 @@ func New(cfgPath string) (*Hub, error) {
 		byName:    make(map[string]listeners.Listener),
 	}
 
-	// выходные плагины
+	// output plugins
 	h.outputs, err = outputs.Build(cfg.Outputs, root)
 	if err != nil {
 		return nil, err
@@ -95,7 +95,7 @@ func New(cfgPath string) (*Hub, error) {
 		return nil, err
 	}
 
-	// слушатели: mtproto собираем первыми (tgweb ссылается на них по имени)
+	// listeners: mtproto ones are built first (tgweb references them by name)
 	var tgWebs []config.ListenerConfig
 	for i := range cfg.Listeners {
 		lc := cfg.Listeners[i]
@@ -121,7 +121,7 @@ func New(cfgPath string) (*Hub, error) {
 			if target, ok := h.byName[lc.MTProto]; ok && target.Kind() == "mtproto" {
 				return target
 			}
-			// mtproto не найден — релей работать не будет
+			// no mtproto found — the relay won't work
 			h.root.Named("tgweb."+lc.Name).Errorf("mtproto-слушатель %q не найден", lc.MTProto)
 			return nil
 		}
@@ -141,26 +141,26 @@ func (h *Hub) addListener(l listeners.Listener) {
 	h.byName[l.Name()] = l
 }
 
-// Log — корневой логгер (для админки).
+// Log — the root logger (for the admin UI).
 func (h *Hub) Log() *logx.Root { return h.root }
 
-// TraySupported — есть ли на этой платформе/сессии системная панель.
+// TraySupported — whether this platform/session has a system tray.
 func (h *Hub) TraySupported() bool { return traySupported() }
 
-// Config — текущий конфиг.
+// Config — the current config.
 func (h *Hub) Config() *config.Config { return h.cfg }
 
-// Router — роутер.
+// Router — the router.
 func (h *Hub) Router() *router.Router { return h.router }
 
-// Outputs — выходные плагины.
+// Outputs — output plugins.
 func (h *Hub) Outputs() map[string]router.Output { return h.outputs }
 
-// Listeners — слушатели.
+// Listeners — listeners.
 func (h *Hub) Listeners() []listeners.Listener { return h.listeners }
 
-// SetOutputEnabled — тумблер «в эксплуатации» (UI/трей): состояние — в
-// config.yaml; выведенный плагин = 502 его группам. Идемпотентен.
+// SetOutputEnabled — the "in service" toggle (UI/tray): the state lives in
+// config.yaml; a disabled plugin returns 502 to its groups. Idempotent.
 func (h *Hub) SetOutputEnabled(name string, on bool) error {
 	out, ok := h.outputs[name]
 	if !ok {
@@ -168,7 +168,7 @@ func (h *Hub) SetOutputEnabled(name string, on bool) error {
 	}
 	if eo, ok := out.(*outputs.EnabledOutput); ok {
 		if eo.Enabled() == on {
-			return nil // no-op: тумблер уже в этом состоянии
+			return nil // no-op: toggle is already in this state
 		}
 		eo.SetEnabled(on)
 	}
@@ -190,7 +190,7 @@ func (h *Hub) SetOutputEnabled(name string, on bool) error {
 	return nil
 }
 
-// IsOutputEnabled — состояние тумблера (UI/трей).
+// IsOutputEnabled — the toggle state (UI/tray).
 func (h *Hub) IsOutputEnabled(name string) bool {
 	out, ok := h.outputs[name]
 	if !ok {
@@ -202,8 +202,8 @@ func (h *Hub) IsOutputEnabled(name string) bool {
 	return true
 }
 
-// UpdateRuleOutput — переназначение «правило/группа → плагин» в рантайме:
-// атомарная пересборка таблицы, состояние — в config.yaml.
+// UpdateRuleOutput — reassigning "rule/group → plugin" at runtime:
+// atomic table rebuild, the state lives in config.yaml.
 func (h *Hub) UpdateRuleOutput(name, output string) error {
 	if _, ok := h.outputs[output]; !ok {
 		return fmt.Errorf("output %q не определён", output)
@@ -225,7 +225,7 @@ func (h *Hub) UpdateRuleOutput(name, output string) error {
 	return h.reloadRules()
 }
 
-// UpdateDefaultOutput — смена default-выхода в рантайме (UI dropdown).
+// UpdateDefaultOutput — changing the default output at runtime (UI dropdown).
 func (h *Hub) UpdateDefaultOutput(output string) error {
 	if _, ok := h.outputs[output]; !ok {
 		return fmt.Errorf("output %q не определён", output)
@@ -237,9 +237,9 @@ func (h *Hub) UpdateDefaultOutput(output string) error {
 	return h.reloadRules()
 }
 
-// SaveRuleFile атомарно записывает файл списка (правила/группы) и
-// перезагружает правила. Работает и для старой формы правила (file в правиле),
-// и для новой (файл группы).
+// SaveRuleFile atomically writes a list file (rule/group) and
+// reloads the rules. Works both for the old rule form (file inside the rule)
+// and the new one (group file).
 func (h *Hub) SaveRuleFile(name, content string) error {
 	target := ""
 	for i := range h.cfg.Router.Rules {
@@ -270,12 +270,12 @@ func (h *Hub) SaveRuleFile(name, content string) error {
 	return h.reloadRules()
 }
 
-// ReloadRules перечитывает файлы правил (кнопка в интерфейсе).
+// ReloadRules re-reads the rule files (button in the UI).
 func (h *Hub) ReloadRules() error { return h.reloadRules() }
 
-// ReloadOutput пересоздаёт плагин из его конфига (кнопка ↻ в UI/трее):
-// валидация построением, атомарная подмена в карте, перелинковка правил.
-// Старые соединения дорабатывают, новые идут через новый плагин.
+// ReloadOutput rebuilds a plugin from its config (↻ button in UI/tray):
+// validation by building, atomic map swap, rule relinking.
+// Existing connections finish up; new ones go through the new plugin.
 func (h *Hub) ReloadOutput(name string) error {
 	for i := range h.cfg.Outputs {
 		if h.cfg.Outputs[i].Name != name {
@@ -295,7 +295,7 @@ func (h *Hub) ReloadOutput(name string) error {
 	return fmt.Errorf("output %q не найден", name)
 }
 
-// OutputYAML возвращает текущий конфиг плагина как YAML (редактор в UI).
+// OutputYAML returns the current plugin config as YAML (editor in the UI).
 func (h *Hub) OutputYAML(name string) (string, error) {
 	for i := range h.cfg.Outputs {
 		if h.cfg.Outputs[i].Name == name {
@@ -306,9 +306,9 @@ func (h *Hub) OutputYAML(name string) (string, error) {
 	return "", fmt.Errorf("output %q не найден", name)
 }
 
-// UpdateOutput применяет YAML-фрагмент конфига плагина: валидация построением,
-// обновление конфига, сохранение config.yaml (комментарии файла теряются),
-// пересоздание плагина.
+// UpdateOutput applies a YAML fragment of the plugin config: validation by
+// building, config update, saving config.yaml (the file's comments are lost),
+// plugin rebuild.
 func (h *Hub) UpdateOutput(name string, fragment []byte) error {
 	var oc config.OutputConfig
 	if err := yaml.Unmarshal(fragment, &oc); err != nil {
@@ -330,8 +330,8 @@ func (h *Hub) UpdateOutput(name string, fragment []byte) error {
 	return h.ReloadOutput(name)
 }
 
-// saveConfigYaml перезаписывает config.yaml текущим конфигом (комментарии
-// исходного файла теряются).
+// saveConfigYaml rewrites config.yaml with the current config (comments
+// of the original file are lost).
 func (h *Hub) saveConfigYaml() error {
 	data, err := yaml.Marshal(h.cfg)
 	if err != nil {
@@ -344,9 +344,9 @@ func (h *Hub) saveConfigYaml() error {
 	return os.Rename(tmp, h.cfgPath)
 }
 
-// RestartService — graceful остановка с кодом 0: супервизор
-// (systemd Restart=always / launchd KeepAlive) поднимет процесс заново.
-// Без супервизора процесс просто завершается.
+// RestartService — graceful shutdown with exit code 0: the supervisor
+// (systemd Restart=always / launchd KeepAlive) brings the process back up.
+// Without a supervisor the process simply exits.
 func (h *Hub) RestartService() {
 	h.root.Named("hub").Infof("перезапуск сервиса по запросу из админки")
 	go func() {
@@ -355,7 +355,7 @@ func (h *Hub) RestartService() {
 	}()
 }
 
-// resolvePath — путь файла правила относительно конфига.
+// resolvePath — rule file path relative to the config.
 func (h *Hub) resolvePath(file string) string {
 	if filepath.IsAbs(file) {
 		return file
@@ -363,14 +363,14 @@ func (h *Hub) resolvePath(file string) string {
 	return filepath.Join(filepath.Dir(h.cfgPath), file)
 }
 
-// readRuleFile — чтение файла правила.
+// readRuleFile — reads a rule file.
 func (h *Hub) readRuleFile(file string) (string, error) {
 	data, err := os.ReadFile(h.resolvePath(file))
 	return string(data), err
 }
 
-// reloadRules перечитывает составы групп и компилирует таблицу правил
-// (правило = группа → плагин; атомарная замена).
+// reloadRules re-reads group contents and compiles the rule table
+// (rule = group → plugin; atomic replacement).
 func (h *Hub) reloadRules() error {
 	log := h.root.Named("router")
 	groups, err := h.loadGroups()
@@ -400,7 +400,7 @@ func (h *Hub) reloadRules() error {
 	return nil
 }
 
-// compiledGroup — состав группы: домены или CIDR + файл-источник.
+// compiledGroup — compiled group contents: domains or CIDRs + source file.
 type compiledGroup struct {
 	typ     string // domain | cidr
 	file    string
@@ -408,8 +408,8 @@ type compiledGroup struct {
 	cidrs   []netip.Prefix
 }
 
-// loadGroups разбирает секцию groups: (+ неявные группы старых правил:
-// type+file в правиле = группа с именем правила).
+// loadGroups parses the groups section (+ implicit groups of legacy rules:
+// type+file inside a rule = a group named after the rule).
 func (h *Hub) loadGroups() (map[string]compiledGroup, error) {
 	log := h.root.Named("groups")
 	out := make(map[string]compiledGroup)
@@ -440,7 +440,7 @@ func (h *Hub) loadGroups() (map[string]compiledGroup, error) {
 		out[gc.Name] = g
 	}
 
-	// старые правила (type+file) = неявные группы с именем правила
+	// legacy rules (type+file) = implicit groups named after the rule
 	for i := range h.cfg.Router.Rules {
 		rc := h.cfg.Router.Rules[i]
 		if rc.Group != "" {
@@ -466,7 +466,7 @@ func (h *Hub) loadGroups() (map[string]compiledGroup, error) {
 	return out, nil
 }
 
-// compileGroup читает файл списка в состав группы.
+// compileGroup reads a list file into compiled group contents.
 func compileGroup(name, typ, path string) (compiledGroup, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -484,10 +484,10 @@ func compileGroup(name, typ, path string) (compiledGroup, error) {
 		case "cidr":
 			p, err := netip.ParsePrefix(line)
 			if err != nil {
-				// одиночный IP → /32 или /128
+				// single IP → /32 or /128
 				addr, aerr := netip.ParseAddr(line)
 				if aerr != nil {
-					continue // некорректные строки пропускаем
+					continue // skipping malformed lines
 				}
 				if addr.Is4() {
 					p = netip.PrefixFrom(addr, 32)
@@ -503,9 +503,9 @@ func compileGroup(name, typ, path string) (compiledGroup, error) {
 	return g, nil
 }
 
-// checkTelegramList — «семафор полноты»: каждая заявленная TG-подсеть
-// должна быть покрыта каким-нибудь CIDR-правилом. Незакрытые — предупреждение
-// (лог) + жёлтый трей. Без автоматики: файл правит оператор.
+// checkTelegramList — the "completeness semaphore": every announced TG
+// subnet must be covered by some CIDR rule. Uncovered ones — a warning
+// (log) + a yellow tray. No automation: the operator edits the file.
 func (h *Hub) checkTelegramList(rules []*router.Rule) {
 	var covered []netip.Prefix
 	for _, r := range rules {
@@ -535,7 +535,7 @@ func (h *Hub) checkTelegramList(rules []*router.Rule) {
 	h.tgGaps.Store(gaps)
 }
 
-// TelegramGaps — незакрытые заявленные TG-подсети (для трея/UI).
+// TelegramGaps — uncovered announced TG subnets (for tray/UI).
 func (h *Hub) TelegramGaps() []string {
 	if g, ok := h.tgGaps.Load().([]string); ok {
 		return g
@@ -552,12 +552,12 @@ func ruleSummary(r *router.Rule) string {
 	}
 }
 
-// prefixFromLine — одиночный IP → /32 или /128 (парсинг в compileGroup).
+// prefixFromLine — single IP → /32 or /128 (parsing in compileGroup).
 
-// prefixFromLine — CIDR или одиночный IP.
-// prefixFromLine заменён на inline-парсинг netip.ParsePrefix в parseRuleFile.
+// prefixFromLine — CIDR or single IP.
+// prefixFromLine replaced by inline netip.ParsePrefix parsing in parseRuleFile.
 
-// fetchToFile скачивает URL в файл (атомарно).
+// fetchToFile downloads a URL into a file (atomically).
 func fetchToFile(url, path string) error {
 	client := &http.Client{Timeout: 30 * time.Second}
 	resp, err := client.Get(url)
@@ -579,8 +579,8 @@ func fetchToFile(url, path string) error {
 	return os.Rename(tmp, path)
 }
 
-// Watch — фоновый мониторинг файлов правил (hot reload) и ежедневное
-// обновление telegram CIDR.
+// Watch — background monitoring of rule files (hot reload) and daily
+// telegram CIDR updates.
 func (h *Hub) Watch(ctx context.Context) {
 	interval := h.cfg.Router.PollInterval
 	type stamp struct {
@@ -638,7 +638,7 @@ func (h *Hub) Watch(ctx context.Context) {
 	}
 }
 
-// Run запускает все слушатели и блокируется до завершения контекста.
+// Run starts all listeners and blocks until the context is done.
 func (h *Hub) Run(ctx context.Context) error {
 	log := h.root.Named("hub")
 

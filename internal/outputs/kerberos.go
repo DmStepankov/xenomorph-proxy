@@ -17,19 +17,19 @@ import (
 	"proxyhub/internal/router"
 )
 
-// kerberosOutput — CONNECT к внешнему прокси с Kerberos SPNEGO
+// kerberosOutput — CONNECT to an external proxy with Kerberos SPNEGO
 // (Proxy-Authorization: Negotiate <token>).
 //
-// Токен добывается запуском curl --proxy-negotiate: curl делает настоящий
-// SPNEGO-обмен с системным кэшем билетов Kerberos, а мы извлекаем токен из его
-// verbose-вывода по регэкспу. Хрупко, но проверено продакшеном (бывший
-// proxy-negotiate.go). Требует действительный билет (kinit) — на самой машине
-// hub'а в корпоративной сети.
+// The token is obtained by running curl --proxy-negotiate: curl performs a
+// real SPNEGO exchange with the system Kerberos ticket cache, and we extract
+// the token from its verbose output with a regex. Fragile, but proven in
+// production (the former proxy-negotiate.go). Requires a valid ticket (kinit)
+// on the hub's own machine, inside the corporate network.
 
 var (
-	// основной паттерн: "* Proxy-Authorization: negotiate <token>"
+	// main pattern: "* Proxy-Authorization: negotiate <token>"
 	negotiateRe = regexp.MustCompile(`(?i)^\*\s+Proxy-Authorization:\s+negotiate\s+(\S+)`)
-	// запасной паттерн (для старых форматов curl): "> Proxy-Authorization: ..."
+	// fallback pattern (for older curl formats): "> Proxy-Authorization: ..."
 	negotiateReFallback = regexp.MustCompile(`(?i)>\s+Proxy-Authorization:\s+negotiate\s+(\S+)`)
 )
 
@@ -56,8 +56,8 @@ func newKerberos(cfg config.OutputConfig, log *logx.Logger) (*kerberosOutput, er
 func (k *kerberosOutput) Name() string { return k.name }
 func (k *kerberosOutput) Kind() string { return "kerberos" }
 func (k *kerberosOutput) Healthy() bool {
-	// curl+kerberos здоровы, если curl запускается; глубокую проверку не делаем
-	// (каждая проверка — реальный SPNEGO-запрос в корпоративную сеть)
+	// curl+kerberos are healthy if curl runs; no deep check is done
+	// (each check would be a real SPNEGO request into the corporate network)
 	return true
 }
 func (k *kerberosOutput) LastError() string {
@@ -69,20 +69,20 @@ func (k *kerberosOutput) LastError() string {
 func (k *kerberosOutput) Dials() uint64  { return atomic.LoadUint64(&k.dials) }
 func (k *kerberosOutput) Failed() uint64 { return atomic.LoadUint64(&k.failed) }
 
-// getTokenViaCurl запускает curl --proxy-negotiate и извлекает SPNEGO-токен.
+// getTokenViaCurl runs curl --proxy-negotiate and extracts the SPNEGO token.
 func (k *kerberosOutput) getTokenViaCurl(target string) ([]byte, error) {
 	cmd := exec.CommandContext(context.Background(), k.curl,
 		"--proxy-negotiate",
 		"-x", fmt.Sprintf("http://%s", k.upstream),
-		"-v", // verbose — источник токена
-		"-s", // без прогресса
+		"-v", // verbose — the source of the token
+		"-s", // no progress
 		"--max-time", "10",
-		"-o", "/dev/null", // тело ответа не нужно
+		"-o", "/dev/null", // the response body is not needed
 		fmt.Sprintf("https://%s/", target),
 	)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
-	_ = cmd.Run() // код выхода не важен — важен токен из вывода
+	_ = cmd.Run() // the exit code does not matter — the token from the output does
 
 	output := stderr.String()
 	var tokens []string
@@ -92,7 +92,7 @@ func (k *kerberosOutput) getTokenViaCurl(target string) ([]byte, error) {
 		}
 	}
 	if len(tokens) == 0 {
-		// запасной паттерн
+		// fallback pattern
 		for _, line := range strings.Split(output, "\n") {
 			if m := negotiateReFallback.FindStringSubmatch(line); m != nil {
 				tokens = append(tokens, m[1])
@@ -103,7 +103,7 @@ func (k *kerberosOutput) getTokenViaCurl(target string) ([]byte, error) {
 		k.log.Debugf("curl verbose (%d байт): %.300s", len(output), output)
 		return nil, fmt.Errorf("SPNEGO-токен не найден в выводе curl (проверьте kinit и билет Kerberos)")
 	}
-	// последний токен — финальная попытка авторизации (первый — пустой challenge)
+	// the last token is the final authorization attempt (the first is an empty challenge)
 	return []byte(tokens[len(tokens)-1]), nil
 }
 
@@ -141,9 +141,9 @@ func (k *kerberosOutput) DialContext(ctx context.Context, network, addr string) 
 		return nil, fmt.Errorf("read proxy response: %w", err)
 	}
 
-	// сервер требует полный SPNEGO-обмен: повторяем тот же токен (одну попытку —
-	// в оригинале proxy-negotiate так же; настоящий challenge-response curl уже
-	// отработал при добыче токена)
+	// the server demands a full SPNEGO exchange: we repeat the same token (one
+	// attempt — same as in the original proxy-negotiate; the real challenge-response
+	// curl already performed while obtaining the token)
 	if !strings.Contains(status.Status, "200") &&
 		strings.Contains(status.Headers["Proxy-Authenticate"], "Negotiate") {
 		if _, err := pconn.Write([]byte(connectReq)); err != nil {
@@ -167,11 +167,11 @@ func (k *kerberosOutput) DialContext(ctx context.Context, network, addr string) 
 		return nil, fmt.Errorf("upstream отклонил: %s", status.Status)
 	}
 	k.log.Debugf("CONNECT %s: OK (%d-байт токен)", addr, len(token))
-	// часть байт могла осесть в bufio — возвращаем обёртку, чтобы ничего не потерять
+	// some bytes may have settled in the bufio — return a wrapper so nothing is lost
 	return &bufferedConn{Conn: pconn, br: br}, nil
 }
 
-// proxyStatus — статусная строка и заголовки ответа прокси.
+// proxyStatus — the status line and headers of the proxy response.
 type proxyStatus struct {
 	Status  string
 	Headers map[string]string
@@ -202,7 +202,7 @@ func readProxyStatus(br *bufio.Reader) (*proxyStatus, error) {
 	return ps, nil
 }
 
-// bufio может дочитать лишнего — возвращаем обёртку, если буфер не пуст.
-// Для простоты: ответ прокси читается до пустой строки, остаток буфера
-// терять нельзя → оборачиваем.
+// bufio may have read ahead — return a wrapper if the buffer is not empty.
+// For simplicity: the proxy response is read up to the empty line, and the
+// buffer remainder must not be lost → wrap it.
 var _ router.Output = (*kerberosOutput)(nil)

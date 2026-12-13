@@ -22,15 +22,16 @@ import (
 	"proxyhub/internal/router"
 )
 
-// awgOutput — выходной плагин AmneziaWG (обфусцированный WireGuard).
+// awgOutput — the AmneziaWG output plugin (obfuscated WireGuard).
 //
-// Ключевое архитектурное решение: туннель работает в userspace через
-// gVisor netstack (amneziawg-go tun/netstack) — системные tun-интерфейсы и
-// маршруты НЕ создаются. Это совместимо с tailscale и любыми другими
-// tun-стеками на машине (урок проекта: не совмещать tun-стеки).
+// Key architectural decision: the tunnel runs in userspace via the
+// gVisor netstack (amneziawg-go tun/netstack) — NO system tun interfaces
+// or routes are created. This is compatible with tailscale and any other
+// tun stack on the machine (project lesson: do not mix tun stacks).
 //
-// DNS: hostname-цели резолвятся DNS-сервером из конфига ВНУТРИ туннеля
-// (netstack LookupContextHost) — poisoned локальный DNS не участвует.
+// DNS: hostname targets are resolved by the DNS server from the config
+// INSIDE the tunnel (netstack LookupContextHost) — poisoned local DNS
+// is never involved.
 type awgOutput struct {
 	name string
 	dev  *awgdevice.Device
@@ -69,8 +70,9 @@ func newAmneziaWG(cfg config.OutputConfig, log *logx.Logger) (*awgOutput, error)
 		dnsAddrs = append(dnsAddrs, addr)
 	}
 
-	// Дефолт 1200, не 1420: в тестах maintenance (02.11.2026) MTU 1420 давал
-	// ~0.5 Мбит/с, 1200 — ~50 Мбит/с (обфускация + вложенный MTU провайдера).
+	// Default 1200, not 1420: in the maintenance tests (02.11.2026) MTU 1420
+	// gave ~0.5 Mbit/s while 1200 gave ~50 Mbit/s (obfuscation + the nested
+	// MTU of the provider).
 	mtu := cfg.MTU
 	if mtu == 0 {
 		mtu = 1200
@@ -106,16 +108,17 @@ func (a *awgOutput) Healthy() bool {
 	if a.dev == nil {
 		return false
 	}
-	// Свежий хендшейк — туннель жив, даже если отдельные цели не отвечают.
+	// A fresh handshake means the tunnel is alive, even if individual targets don't respond.
 	if age, ok := a.handshakeAge(); ok && age < 3*time.Minute {
 		return true
 	}
-	// Хендшейка нет/протух: нездоров, только если уже пытались ходить через туннель
-	// (до первого коннекта хендшейк лениво не инициируется без keepalive).
+	// No handshake, or a stale one: unhealthy only if traffic was already attempted
+	// through the tunnel (before the first connection the handshake is not initiated
+	// lazily without keepalive).
 	return atomic.LoadUint64(&a.dials) == 0
 }
 
-// handshakeAge — возраст последнего хендшейка по UAPI get; ok=false, если хендшейка не было.
+// handshakeAge — age of the last handshake per UAPI get; ok=false if there was no handshake.
 func (a *awgOutput) handshakeAge() (time.Duration, bool) {
 	dump, err := a.dev.IpcGet()
 	if err != nil {
@@ -160,9 +163,10 @@ func (a *awgOutput) Dials() uint64  { return atomic.LoadUint64(&a.dials) }
 func (a *awgOutput) Failed() uint64 { return atomic.LoadUint64(&a.failed) }
 
 func (a *awgOutput) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	// AWG-туннели v4-only (Address пиров — IPv4, сервер WG v6 не маршрутизирует):
-	// v6-цели (напр. IPv6-литералы Meta-мессенджеров) отклоняем сразу, чтобы
-	// клиент получал внятный отказ, а не тихий netstack-таймаут «no route».
+	// AWG tunnels are v4-only (peer Addresses are IPv4, the WG server does not
+	// route v6): v6 targets (e.g. IPv6 literals of Meta messengers) are rejected
+	// right away so the client gets a clear refusal instead of a silent
+	// netstack "no route" timeout.
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
 			atomic.AddUint64(&a.failed, 1)
@@ -182,14 +186,15 @@ func (a *awgOutput) DialContext(ctx context.Context, network, addr string) (net.
 	return conn, nil
 }
 
-// awgIfaceKeys — поля [Interface] .conf → ключи UAPI. Порядок сохраняется.
-// kind: "" — как есть, "key" — base64→hex, "bool" — on/off/yes/no → true/false
-// (UAPI amneziawg-go принимает только strconv.ParseBool).
+// awgIfaceKeys — [Interface] .conf fields → UAPI keys. Order is preserved.
+// kind: "" — as-is, "key" — base64→hex, "bool" — on/off/yes/no → true/false
+// (the amneziawg-go UAPI only accepts strconv.ParseBool).
 //
-// Урок amnezia-server-fix (30.10.2026): все параметры AWG v3.1 обязаны совпадать
-// у клиента и сервера, кроме Jc/Jmin/Jmax. Расхождение (напр. HeaderProtectionKey
-// только на сервере) даёт МОЛЧАЛИВУЮ глухоту — без ошибок и ответа. Поэтому
-// поддержаны ВСЕ поля демона, а неизвестные ключи — предупреждение, не тишина.
+// Lesson from amnezia-server-fix (30.10.2026): all AWG v3.1 parameters must
+// match on the client and the server, except Jc/Jmin/Jmax. A mismatch (e.g.
+// HeaderProtectionKey only on the server) yields SILENT DEAFNESS — drops
+// without response, no errors. Hence ALL daemon fields are supported, and
+// unknown keys produce a warning, not silence.
 var awgIfaceKeys = []struct{ conf, uapi, kind string }{
 	{"jc", "jc", ""}, {"jmin", "jmin", ""}, {"jmax", "jmax", ""},
 	{"s1", "s1", ""}, {"s2", "s2", ""}, {"s3", "s3", ""}, {"s4", "s4", ""},
@@ -206,27 +211,27 @@ var awgIfaceKeys = []struct{ conf, uapi, kind string }{
 	{"disablecookies", "disable_cookies", "bool"},
 }
 
-// awgConf — распарсенный .conf-файл AmneziaWG (INI-формат).
+// awgConf — a parsed AmneziaWG .conf file (INI format).
 type awgConf struct {
-	addresses  []string          // Address (может быть несколько, с маской)
+	addresses  []string          // Address (may be several, with a mask)
 	privateKey string            // base64
-	iface      map[string]string // ключ conf (lowercase) → значение, только из awgIfaceKeys
-	unknown    []string          // нераспознанные ключи [Interface] (кроме служебных wg-quick)
+	iface      map[string]string // conf key (lowercase) → value, only from awgIfaceKeys
+	unknown    []string          // unrecognized [Interface] keys (except wg-quick service keys)
 	// peer
 	peerPublicKey string // base64
-	peerPreshared string // base64, опционально
+	peerPreshared string // base64, optional
 	endpoint      string
 	allowedIPs    []string
 	keepalive     string
 }
 
-// wg-quick-ключи, не относящиеся к демону: не считаются «неизвестными».
+// wg-quick keys unrelated to the daemon: not counted as "unknown".
 var awgIgnoredKeys = map[string]bool{
 	"dns": true, "mtu": true, "table": true, "listenport": true, "fwmark": true,
 	"preup": true, "postup": true, "predown": true, "postdown": true, "saveconfig": true,
 }
 
-// parseAWGConf читает INI-конфиг AmneziaWG ([Interface] + [Peer]).
+// parseAWGConf reads an AmneziaWG INI config ([Interface] + [Peer]).
 func parseAWGConf(path string) (*awgConf, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -294,7 +299,7 @@ func parseAWGConf(path string) (*awgConf, error) {
 	return c, nil
 }
 
-// uapi собирает UAPI-строку для dev.IpcSet. Ключи UAPI — hex (не base64!).
+// uapi builds the UAPI string for dev.IpcSet. UAPI keys are hex (not base64!).
 func (c *awgConf) uapi() string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "private_key=%s\n", b64ToHex(c.privateKey))
@@ -330,11 +335,11 @@ func (c *awgConf) uapi() string {
 	return b.String()
 }
 
-// b64ToHex — ключи в .conf хранятся в base64, UAPI ожидает hex.
+// b64ToHex — .conf keys are stored in base64, the UAPI expects hex.
 func b64ToHex(s string) string {
 	raw, err := base64.StdEncoding.DecodeString(s)
 	if err != nil {
-		return s // не base64 — возможно, уже hex
+		return s // not base64 — possibly already hex
 	}
 	return hex.EncodeToString(raw)
 }

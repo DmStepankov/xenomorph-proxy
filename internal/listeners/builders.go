@@ -8,7 +8,7 @@ import (
 	"proxyhub/internal/router"
 )
 
-// Экспортируемые фабрики слушателей (используются hub'ом).
+// Exported listener factories (used by the hub).
 
 func NewHTTP(cfg config.ListenerConfig, r *router.Router, root *logx.Root) Listener {
 	return newHTTP(cfg, r, root.Named("http"))
@@ -30,19 +30,19 @@ func NewWSTun(cfg config.ListenerConfig, r *router.Router, root *logx.Root) List
 	return newWSTun(cfg, r, root.Named("wstun"))
 }
 
-// GenMTSecret — генерация ee-секрета MTProto (faketls) для домена-маскировки.
+// GenMTSecret generates the MTProto ee-secret (faketls) for the camouflage domain.
 func GenMTSecret(hostname string) string {
 	return mtglib.GenerateSecret(hostname).Hex()
 }
 
-// ServeConnNet отдаёт сырой коннект в mtglib (используется tgweb-релеем).
+// ServeConnNet hands a raw connection to mtglib (used by the tgweb relay).
 func ServeConnNet(m Listener, conn netConn) {
 	if mp, ok := m.(*mtprotoListener); ok {
 		mp.proxy.ServeConn(wrapEssentials(conn))
 	}
 }
 
-// TgLink возвращает tg://-ссылку для клиента.
+// TgLink returns the tg:// link for the client.
 func TgLink(m Listener, host string) string {
 	if mp, ok := m.(*mtprotoListener); ok {
 		return mp.tgLink(host)

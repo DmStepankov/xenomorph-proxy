@@ -13,8 +13,8 @@ import (
 	"proxyhub/internal/router"
 )
 
-// socks5Listener — SOCKS5 (RFC 1928), CONNECT, опциональная Basic-авторизация.
-// Домены передаются в output как есть (remote DNS — обход локального отравления).
+// socks5Listener is SOCKS5 (RFC 1928), CONNECT, optional Basic authentication.
+// Domains are passed to the output as is (remote DNS — bypasses local poisoning).
 type socks5Listener struct {
 	common
 }
@@ -46,20 +46,20 @@ const (
 func (s *socks5Listener) handle(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 
-	// --- приветствие / выбор метода ---
+	// --- greeting / method selection ---
 	head := make([]byte, 2)
 	if _, err := io.ReadFull(conn, head); err != nil {
 		return
 	}
 	if head[0] != 0x05 {
-		return // не SOCKS5
+		return // not SOCKS5
 	}
 	methods := make([]byte, head[1])
 	if _, err := io.ReadFull(conn, methods); err != nil {
 		return
 	}
 
-	wantAuth := s.cfg.Username != "" // с паролем
+	wantAuth := s.cfg.Username != "" // a password is configured
 	chosen := byte(authNoMethod)
 	for _, m := range methods {
 		if wantAuth && m == authUserPass {
@@ -103,7 +103,7 @@ func (s *socks5Listener) handle(conn net.Conn) {
 		conn.Write([]byte{0x01, 0x00})
 	}
 
-	// --- запрос CONNECT ---
+	// --- CONNECT request ---
 	reqHead := make([]byte, 4)
 	if _, err := io.ReadFull(conn, reqHead); err != nil {
 		return
@@ -111,7 +111,7 @@ func (s *socks5Listener) handle(conn net.Conn) {
 	if reqHead[0] != 0x05 {
 		return
 	}
-	if reqHead[1] != 0x01 { // только CONNECT
+	if reqHead[1] != 0x01 { // CONNECT only
 		conn.Write([]byte{0x05, 0x07, 0x00, 0x01, 0, 0, 0, 0, 0, 0})
 		return
 	}
@@ -124,7 +124,7 @@ func (s *socks5Listener) handle(conn net.Conn) {
 			return
 		}
 		host = net.IP(raw).String()
-	case 0x03: // домен
+	case 0x03: // domain
 		l := make([]byte, 1)
 		if _, err := io.ReadFull(conn, l); err != nil {
 			return

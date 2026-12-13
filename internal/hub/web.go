@@ -1,6 +1,6 @@
 package hub
 
-// loginHTML — форма ввода токена (отдаётся на 401 для страницы "/").
+// loginHTML — the token entry form (served on 401 for the "/" page).
 const loginHTML = `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>xenomorph-proxy — вход</title><style>
@@ -20,8 +20,8 @@ p{color:#8b949e;font-size:12px;margin:0 0 10px}
 <button type="submit">Войти</button>
 </form></body></html>`
 
-// adminHTML — минималистичный интерфейс управления: индикаторы состояния,
-// живые логи (SSE), редактор списков сайтов, hot-reload, PAC.
+// adminHTML — the minimalist management UI: status indicators,
+// live logs (SSE), site list editor, hot-reload, PAC.
 const adminHTML = `<!doctype html>
 <html lang="ru">
 <head>

@@ -1,11 +1,12 @@
-// wss — клиентский плагин WSS-туннеля за CDN (уровень II транспорт-хоппера).
-// Клиент соединяется с доменом за Cloudflare (не с прямыми IP сервера!),
-// делает WebSocket-upgrade с токеном в пути, первым кадром шлёт адрес цели
-// (формат vless, см. encodeAddrVless) и дальше прозрачно релеит байты.
-// Для ТСПУ это TLS-сессия к IP'ам CDN — тёмная фаза прямых IP не видна.
+// wss — the client plugin of the WSS tunnel behind a CDN (level II of the
+// transport hopper). The client connects to the domain behind Cloudflare
+// (not to the server's direct IPs!), performs a WebSocket upgrade with the
+// token in the path, sends the target address as the first frame (vless
+// format, see encodeAddrVless), and then relays bytes transparently.
+// To TSPU this is a TLS session to CDN IPs — the dark phase of the direct IPs is not visible.
 //
-// uTLS-отпечаток: upgrade-запись пишется вручную поверх uTLS-коннекта
-// (gorilla.Dialer не умеет кастомный TLS), кадрирование — gorilla.Dialer.
+// uTLS fingerprint: the upgrade record is written manually over a uTLS
+// connection (gorilla.Dialer cannot do custom TLS); the framing is gorilla.Dialer.
 package outputs
 
 import (
@@ -27,23 +28,23 @@ import (
 )
 
 const (
-	// wssPingInterval держит живым idle-timeout Cloudflare (~100с)
+	// wssPingInterval keeps Cloudflare's idle timeout (~100s) alive
 	wssPingInterval = 25 * time.Second
-	// wssIdleTimeout — тишина противоположной стороны дольше этого = разрыв
+	// wssIdleTimeout — silence from the other side longer than this = disconnect
 	wssIdleTimeout = 90 * time.Second
-	// wssFrameLimit — максимальный размер WS-кадра (защита памяти)
+	// wssFrameLimit — the maximum WS frame size (memory protection)
 	wssFrameLimit = 1 << 20
-	// wsGUID — магическая строка Sec-WebSocket-Accept (RFC 6455)
+	// wsGUID — the magic string of Sec-WebSocket-Accept (RFC 6455)
 	wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 )
 
 type wssOutput struct {
 	name string
-	u    *url.URL // wss://хост[:порт]/<токен>
-	fp   string   // uTLS-отпечаток ("native" = обычный crypto/tls)
+	u    *url.URL // wss://host[:port]/<token>
+	fp   string   // uTLS fingerprint ("native" = plain crypto/tls)
 	log  *logx.Logger
 
-	dialFn func(ctx context.Context, addr string) (net.Conn, error) // тест-хук: соединение для upgrade
+	dialFn func(ctx context.Context, addr string) (net.Conn, error) // test hook: the connection for the upgrade
 
 	dials     atomic.Uint64
 	failed    atomic.Uint64
@@ -51,7 +52,7 @@ type wssOutput struct {
 	lastErrAt atomic.Value // time.Time
 }
 
-// NewWSS — фабрика клиента (экспорт для тестов сквозной цепочки).
+// NewWSS — the client factory (exported for end-to-end chain tests).
 func NewWSS(cfg config.OutputConfig, log *logx.Logger) (router.Output, error) {
 	if cfg.WSSUrl == "" {
 		return nil, fmt.Errorf("не задан url (wss://хост[:порт]/<токен>)")
@@ -74,7 +75,7 @@ func NewWSS(cfg config.OutputConfig, log *logx.Logger) (router.Output, error) {
 	}
 	w := &wssOutput{name: cfg.Name, u: u, fp: cfg.Fingerprint, log: log}
 	if u.Scheme == "ws" {
-		// тестовый режим: без TLS
+		// test mode: no TLS
 		w.dialFn = func(ctx context.Context, addr string) (net.Conn, error) {
 			return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", addr)
 		}
@@ -84,11 +85,12 @@ func NewWSS(cfg config.OutputConfig, log *logx.Logger) (router.Output, error) {
 	return w, nil
 }
 
-// dialTLS — TLS-соединение к CDN-домену. Камуфляж = сам Cloudflare (клиент
-// ходит на IP CF под SNI домена), поэтому uTLS не нужен: обычный crypto/tls
-// с жёстким ALPN http/1.1 — WS-upgrade требует HTTP/1.1 (uTLS-фингерпринты
-// тянут ALPN h2 и ломают upgrade). IPv4 форсируется: v6-путь к CF через
-// ТСПУ ненадёжен (наблюдение 13.12: первая связь ок, следующие виснут).
+// dialTLS — a TLS connection to the CDN domain. The camouflage is Cloudflare
+// itself (the client talks to CF IPs under the domain's SNI), so uTLS is not
+// needed: plain crypto/tls with a hard ALPN of http/1.1 — the WS upgrade
+// requires HTTP/1.1 (uTLS fingerprints pull ALPN h2 and break the upgrade).
+// IPv4 is forced: the v6 path to CF through TSPU is unreliable (observation
+// 13.12: the first connection is fine, subsequent ones hang).
 func (w *wssOutput) dialTLS(ctx context.Context, addr string) (net.Conn, error) {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -118,12 +120,12 @@ func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.
 		return nil, err
 	}
 
-	// dial делает gorilla через NetDialTLSContext (dialFn), отдельный pre-dial
-	// не нужен: раньше здесь открывалось и выбрасывалось лишнее TLS-соединение
-	// (двойной хендшейк + утечка сокета до GC)
+	// gorilla dials via NetDialTLSContext (dialFn); a separate pre-dial is not
+	// needed: previously an extra TLS connection was opened and thrown away here
+	// (a double handshake + a socket leak until GC)
 
 	d := websocket.Dialer{
-		// для wss gorilla считает, что TLS-handshake сделан в хуке
+		// for wss, gorilla assumes the TLS handshake was done in the hook
 		NetDialTLSContext: func(_ context.Context, _, _ string) (net.Conn, error) {
 			return w.dialFn(ctx, w.u.Host)
 		},
@@ -141,7 +143,7 @@ func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.
 	}
 	ws.SetReadLimit(wssFrameLimit)
 
-	// адрес цели — первым кадром (формат vless)
+	// target address — the first frame (vless format)
 	enc, err := encodeAddrVless(host, port)
 	if err != nil {
 		ws.Close()
@@ -163,9 +165,9 @@ func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.
 	return newWSNetConn(ws, w.log, w.name), nil
 }
 
-// wsUpgrade удалён: gorilla.Dialer сам выполняет handshake поверх коннекта
-// из NetDialTLSContext (доки gorilla: «Dial assumes the TLS handshake is
-// done there»).
+// wsUpgrade removed: gorilla.Dialer performs the handshake itself over the
+// connection from NetDialTLSContext (gorilla docs: "Dial assumes the TLS handshake is
+// done there").
 
 func (w *wssOutput) Healthy() bool {
 	return w.LastError() == "" || time.Since(w.lastErrTime()) > time.Minute

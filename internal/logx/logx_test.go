@@ -1,5 +1,5 @@
-// Тесты ротации файлового лога: срабатывание по размеру, потолок архивов,
-// дефолты, живучесть кольца/SSE при ротации.
+// Tests for file log rotation: size-triggered rotation, archive cap,
+// defaults, ring/SSE liveness across rotations.
 package logx
 
 import (
@@ -12,11 +12,11 @@ import (
 func writeLines(r *Root, n int) {
 	line := strings.Repeat("x", 100)
 	for i := 0; i < n; i++ {
-		r.write(LevelInfo, "t", line) //nolint:errcheck // тест
+		r.write(LevelInfo, "t", line) //nolint:errcheck // test
 	}
 }
 
-// Задача 3.1: 3МБ при max_mb=1 → архивы появились, активный файл ≤ ~1МБ.
+// Task 3.1: 3MB with max_mb=1 → archives appeared, active file ≤ ~1MB.
 func TestRotationBySize(t *testing.T) {
 	dir := t.TempDir()
 	logPath := filepath.Join(dir, "hub.log")
@@ -24,7 +24,7 @@ func TestRotationBySize(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeLines(r, 35000) // ~3.5МБ
+	writeLines(r, 35000) // ~3.5MB
 
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -50,14 +50,14 @@ func TestRotationBySize(t *testing.T) {
 	}
 }
 
-// Задача 3.2: keep=2 → архивов не более 2 (старые удаляются).
+// Task 3.2: keep=2 → at most 2 archives (older ones are removed).
 func TestRotationKeepCap(t *testing.T) {
 	dir := t.TempDir()
 	r, err := New("info", filepath.Join(dir, "hub.log"), Rotation{MaxMB: 1, Keep: 2})
 	if err != nil {
 		t.Fatal(err)
 	}
-	writeLines(r, 80000) // ~8МБ → ≥7 потенциальных ротаций
+	writeLines(r, 80000) // ~8MB → ≥7 potential rotations
 
 	entries, _ := os.ReadDir(dir)
 	gz := 0
@@ -71,10 +71,10 @@ func TestRotationKeepCap(t *testing.T) {
 	}
 }
 
-// Задача 3.3: секция не задана → дефолты; кольцо и SSE живут при ротации.
+// Task 3.3: section unset → defaults; ring and SSE survive rotations.
 func TestRotationDefaultsAndRing(t *testing.T) {
 	dir := t.TempDir()
-	r, err := New("info", filepath.Join(dir, "hub.log")) // без rotation → дефолты
+	r, err := New("info", filepath.Join(dir, "hub.log")) // no rotation → defaults
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +82,7 @@ func TestRotationDefaultsAndRing(t *testing.T) {
 	sub, cancel := r.Subscribe()
 	defer cancel()
 
-	writeLines(r, 60000) // ~6МБ < дефолтных 10МБ — ротации может не быть
+	writeLines(r, 60000) // ~6MB < the default 10MB — there may be no rotation
 	if got := len(r.Snapshot(10)); got == 0 {
 		t.Fatal("кольцо пустое после ротаций")
 	}
@@ -94,7 +94,7 @@ func TestRotationDefaultsAndRing(t *testing.T) {
 	default:
 		t.Fatal("SSE не получил записей")
 	}
-	// дефолтный размер ротации = 10МБ: файл меньше — ротации не было
+	// default rotation size = 10MB: file is smaller — no rotation happened
 	entries, _ := os.ReadDir(dir)
 	if gz := countGz(entries); gz != 0 {
 		t.Errorf("при 6МБ и дефолте 10МБ ротаций быть не должно, архивов: %d", gz)

@@ -1,8 +1,8 @@
-// wstun — серверный слушатель WSS-туннеля (второй конец плагина wss):
-// TLS-терминация (external/acme/cert как у tgweb), WS-upgrade с токеном в
-// пути (constant-time), первый кадр = адрес цели (формат vless, зеркальный
-// декодер к encodeAddrVless), затем прозрачный релей WS↔TCP. Ставится на
-// хаб, до которого клиент не может дотянуться напрямую (за Cloudflare).
+// wstun is the server-side WSS tunnel listener (the far end of the wss plugin):
+// TLS termination (external/acme/cert, same as tgweb), a WS upgrade with a token
+// in the path (constant-time), the first frame = target address (vless format,
+// the mirror decoder of encodeAddrVless), then a transparent WS↔TCP relay.
+// Deployed on a hub the client cannot reach directly (behind Cloudflare).
 package listeners
 
 import (
@@ -25,22 +25,22 @@ import (
 )
 
 const (
-	// wstunMaxConns — одновременные туннели (защита от исчерпания)
+	// wstunMaxConns — concurrent tunnels (exhaustion protection)
 	wstunMaxConns = 256
-	// wstunFrameLimit — максимальный WS-кадр
+	// wstunFrameLimit — maximum WS frame
 	wstunFrameLimit = 1 << 20
-	// wstunPingInterval / wstunIdleTimeout — keepalive (симметрично клиенту)
+	// wstunPingInterval / wstunIdleTimeout — keepalive (symmetric with the client)
 	wstunPingInterval = 25 * time.Second
 	wstunIdleTimeout  = 90 * time.Second
-	// wstunDialTimeout — на соединение с целью
+	// wstunDialTimeout — for connecting to the target
 	wstunDialTimeout = 10 * time.Second
 )
 
 type wstunListener struct {
 	common
 	srv      *http.Server
-	bound    atomic.Value // string — фактический адрес после бинда
-	allowed  atomic.Int64 // активные туннели
+	bound    atomic.Value // string — the actual address after binding
+	allowed  atomic.Int64 // active tunnels
 	conns    atomic.Uint64
 	rejected atomic.Uint64
 }
@@ -66,7 +66,7 @@ func (w *wstunListener) Run(ctx context.Context) error {
 	w.bound.Store(ln.Addr().String())
 	switch w.cfg.TLS.Mode {
 	case "", "external":
-		// TLS терминирует внешний слой (для тестов и CF-туннелей)
+		// TLS is terminated by the outer layer (for tests and CF tunnels)
 	case "cert":
 		pair, err := tls.LoadX509KeyPair(w.cfg.TLS.Cert, w.cfg.TLS.Key)
 		if err != nil {
@@ -102,7 +102,7 @@ func (w *wstunListener) Run(ctx context.Context) error {
 }
 
 func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
-	// токен в пути — constant-time
+	// the token in the path — constant-time
 	tok := trimLeadSlash(req.URL.Path)
 	if len(tok) != len(w.cfg.Secret) ||
 		subtle.ConstantTimeCompare([]byte(tok), []byte(w.cfg.Secret)) != 1 {
@@ -118,7 +118,7 @@ func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
 	}
 
 	up := websocket.Upgrader{
-		CheckOrigin: func(*http.Request) bool { return true }, // клиент — не браузер
+		CheckOrigin: func(*http.Request) bool { return true }, // the client is not a browser
 		Error: func(rw http.ResponseWriter, _ *http.Request, code int, err error) {
 			http.Error(rw, http.StatusText(code), code)
 			_ = err
@@ -126,12 +126,12 @@ func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
 	}
 	ws, err := up.Upgrade(rw, req, nil)
 	if err != nil {
-		return // Upgrade сам ответил ошибкой
+		return // Upgrade has already replied with the error
 	}
 	defer ws.Close()
 	ws.SetReadLimit(wstunFrameLimit)
 
-	// первый кадр = адрес цели (формат vless)
+	// the first frame = the target address (vless format)
 	if err := ws.SetReadDeadline(time.Now().Add(20 * time.Second)); err != nil {
 		return
 	}
@@ -164,7 +164,7 @@ func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
 	w.log.Infof("wstun: туннель к %s:%d (через %s)", host, port, outName)
 	_ = out
 
-	// релей WS↔TCP до закрытия любой стороны
+	// WS↔TCP relay until either side closes
 	c := newWSTunConn(ws)
 	relay(c, target)
 }
@@ -174,7 +174,7 @@ func (w *wstunListener) replyErr(ws *websocket.Conn, text string) {
 	_ = ws.WriteMessage(websocket.BinaryMessage, append([]byte{0x00}, []byte(text)...))
 }
 
-// trimLeadSlash — путь без ведущего "/".
+// trimLeadSlash returns the path without the leading "/".
 func trimLeadSlash(p string) string {
 	if len(p) > 0 && p[0] == '/' {
 		return p[1:]
@@ -182,8 +182,8 @@ func trimLeadSlash(p string) string {
 	return p
 }
 
-// decodeAddrWss — зеркальный декодер к outputs.encodeAddrVless:
-// ATYP 1=IPv4, 2=домен, 3=IPv6; первые 2 байта — порт BE.
+// decodeAddrWss is the mirror decoder of outputs.encodeAddrVless:
+// ATYP 1=IPv4, 2=domain, 3=IPv6; the first 2 bytes are the BE port.
 func decodeAddrWss(msg []byte) (host string, port int, err error) {
 	if len(msg) < 3 {
 		return "", 0, fmt.Errorf("кадр адреса слишком короткий")

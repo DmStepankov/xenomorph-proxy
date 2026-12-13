@@ -27,55 +27,55 @@ import (
 	"proxyhub/internal/logx"
 )
 
-// tgwebListener — Telegram WEB proxy (Telegram Desktop 7.1+ / Android).
+// tgwebListener is the Telegram WEB proxy (Telegram Desktop 7.1+ / Android).
 //
-// Клиент открывает настоящий HTTPS-сайт в WebView (браузерный TLS-рукопожатие,
-// настоящий сертификат — цензор не видит MTProto на проводе), а MTProxy-трафик
-// мультиплексируется внутри WebSocket-носителя. Протокол v1:
+// The client opens a real HTTPS site in a WebView (browser TLS handshake, a real
+// certificate — a censor sees no MTProto on the wire), while MTProxy traffic is
+// multiplexed inside a WebSocket carrier. Protocol v1:
 //   - bridge = base64url(HMAC-SHA256(key=secret, "tdesktop-web-proxy-bridge-v1\n"+host))
-//   - GET /?bridge=... -> одноразовая bridge-страница с bootstrap-токеном
-//   - POST /api/v1/session (Bearer bootstrap, тело = HELLO) -> WELCOME + session token
-//   - WSS /api/v1/ws (Sec-WebSocket-Protocol: tproxy-v1.<token>) -> кадры
+//   - GET /?bridge=... -> one-time bridge page with a bootstrap token
+//   - POST /api/v1/session (Bearer bootstrap, body = HELLO) -> WELCOME + session token
+//   - WSS /api/v1/ws (Sec-WebSocket-Protocol: tproxy-v1.<token>) -> frames
 //     type:u8 | stream:u24 | len:u32 (OPEN/DATA/CLOSE/WINDOW/PING/PONG/HELLO/WELCOME/BYE)
 //
-// Логические потоки релеятся в mtproto-слушатель (mtglib.ServeConn).
+// Logical streams are relayed into the mtproto listener (mtglib.ServeConn).
 type tgwebListener struct {
 	common
 	host       string // lowercase hostname
-	secret     []byte // 16 байт WEB-proxy секрета
+	secret     []byte // 16 bytes of the WEB-proxy secret
 	capability string
 
-	// serve отдаёт сырой MTProxy-коннект бэкенду (mtglib). Владеет conn и обязан
-	// его закрыть. В тестах подменяется.
+	// serve hands the raw MTProxy connection to the backend (mtglib). It owns
+	// conn and must close it. Replaced in tests.
 	serve func(conn net.Conn)
 
 	bsMu      sync.Mutex
-	bootstrap map[string]time.Time // одноразовые bootstrap-токены
+	bootstrap map[string]time.Time // one-time bootstrap tokens
 	sessMu    sync.Mutex
 	sessions  map[string]*tgSession
 
 	upgrader websocket.Upgrader
 }
 
-// tgSession — relay-сессия (одна на WebView-носитель).
+// tgSession is a relay session (one per WebView carrier).
 type tgSession struct {
 	created  time.Time
-	attached bool // WS-носитель уже подключён (второй — запрещён спекой)
+	attached bool // the WS carrier is already attached (a second one is forbidden by the spec)
 }
 
-// Лимиты протокола v1 (PROTOCOL.md) и сервера.
+// Limits of protocol v1 (PROTOCOL.md) and of the server.
 const (
-	streamWindow     = 4 << 20          // стартовый кредит на поток в каждом направлении
-	maxDataChunk     = 64 << 10         // DATA relay → клиент не больше 64 KiB
-	maxFramePayload  = 1 << 20          // максимум payload кадра
-	maxBatchFrames   = 4096             // кадров в одном WS-сообщении
-	maxWSMessage     = 4 << 20          // максимум WS-сообщения (батч ≤ 2 MiB + запас)
-	maxStreams       = 256              // потоков на сессию
-	maxSessions      = 128              // одновременных сессий
-	maxClosedIDs     = 4096             // надгробия закрытых stream id
-	sessionAttachTTL = 2 * time.Minute  // сессия без WS-носителя живёт не дольше
-	wsPingPeriod     = 25 * time.Second // relay пингует носитель
-	wsDeadAfter      = 60 * time.Second // носитель молчит дольше — закрываем
+	streamWindow     = 4 << 20          // starting credit per stream in each direction
+	maxDataChunk     = 64 << 10         // DATA relay → client is at most 64 KiB
+	maxFramePayload  = 1 << 20          // maximum frame payload
+	maxBatchFrames   = 4096             // frames in a single WS message
+	maxWSMessage     = 4 << 20          // maximum WS message (batch ≤ 2 MiB + headroom)
+	maxStreams       = 256              // streams per session
+	maxSessions      = 128              // concurrent sessions
+	maxClosedIDs     = 4096             // tombstones for closed stream ids
+	sessionAttachTTL = 2 * time.Minute  // a session without a WS carrier lives no longer
+	wsPingPeriod     = 25 * time.Second // the relay pings the carrier
+	wsDeadAfter      = 60 * time.Second // the carrier silent longer than this — we close
 	wsWriteTimeout   = 30 * time.Second
 )
 
@@ -94,7 +94,7 @@ func newTGWeb(cfg config.ListenerConfig, root *logx.Root, mtgRef func() Listener
 		bootstrap:  make(map[string]time.Time),
 		sessions:   make(map[string]*tgSession),
 		upgrader: websocket.Upgrader{
-			CheckOrigin: func(_ *http.Request) bool { return true }, // origin не аутентифицируется (по спеке)
+			CheckOrigin: func(_ *http.Request) bool { return true }, // the origin is not authenticated (per spec)
 		},
 	}
 	l.serve = func(conn net.Conn) {
@@ -108,7 +108,7 @@ func newTGWeb(cfg config.ListenerConfig, root *logx.Root, mtgRef func() Listener
 	return l, nil
 }
 
-// bridgeCapability — вычисление capability из секрета и хоста (по спеке).
+// bridgeCapability computes the capability from the secret and host (per spec).
 func bridgeCapability(secret []byte, host string) string {
 	mac := hmac.New(sha256.New, secret)
 	mac.Write([]byte("tdesktop-web-proxy-bridge-v1\n" + host))
@@ -127,7 +127,7 @@ func (t *tgwebListener) Run(ctx context.Context) error {
 			HostPolicy: autocert.HostWhitelist(t.host),
 		}
 		tlsCfg = &tls.Config{GetCertificate: mgr.GetCertificate}
-		// HTTP-01: отдельный :80 listener
+		// HTTP-01: a separate :80 listener
 		if t.cfg.TLS.HTTPPort != "" {
 			go func() {
 				httpSrv := &http.Server{Addr: t.cfg.TLS.HTTPPort, Handler: mgr.HTTPHandler(nil)}
@@ -141,7 +141,7 @@ func (t *tgwebListener) Run(ctx context.Context) error {
 		}
 		tlsCfg = &tls.Config{Certificates: []tls.Certificate{cert}}
 	case "external":
-		// TLS снаружи (nginx/caddy) — слушаем plain HTTP
+		// TLS terminated externally (nginx/caddy) — we serve plain HTTP
 	}
 
 	ln, err := net.Listen("tcp", t.cfg.Listen)
@@ -165,13 +165,13 @@ func (t *tgwebListener) Run(ctx context.Context) error {
 	return h.Serve(ln)
 }
 
-// ClientLink — готовая ссылка для Telegram-клиента.
+// ClientLink returns a ready-made link for the Telegram client.
 func (t *tgwebListener) ClientLink() string {
 	return fmt.Sprintf("https://t.me/webproxy?server=%s&secret=%s", t.host, t.cfg.WebSecret)
 }
 
 func (t *tgwebListener) serveHTTP(w http.ResponseWriter, req *http.Request) {
-	// единственный путь к bridge: точный GET /?bridge=<capability>
+	// the only path to the bridge: an exact GET /?bridge=<capability>
 	if req.URL.Path == "/" && req.Method == http.MethodGet {
 		if b := req.URL.Query().Get("bridge"); b == t.capability {
 			t.serveBridge(w, req)
@@ -196,12 +196,12 @@ func (t *tgwebListener) serveBridge(w http.ResponseWriter, req *http.Request) {
 	bsToken := base64.RawURLEncoding.EncodeToString(token)
 	now := time.Now()
 	t.bsMu.Lock()
-	for k, until := range t.bootstrap { // чистим истёкшие (под мьютексом)
+	for k, until := range t.bootstrap { // prune expired ones (under the mutex)
 		if now.After(until) {
 			delete(t.bootstrap, k)
 		}
 	}
-	if len(t.bootstrap) >= 512 { // ограничим число живых bootstrap'ов
+	if len(t.bootstrap) >= 512 { // cap the number of live bootstraps
 		t.bsMu.Unlock()
 		w.Header().Set("Retry-After", "1")
 		http.Error(w, "overload", http.StatusServiceUnavailable)
@@ -220,7 +220,7 @@ func (t *tgwebListener) serveBridge(w http.ResponseWriter, req *http.Request) {
 	_, _ = w.Write(page.body)
 }
 
-// --- API: сессия + websocket ---
+// --- API: session + websocket ---
 
 func (t *tgwebListener) serveAPI(w http.ResponseWriter, req *http.Request) {
 	switch req.URL.Path {
@@ -238,7 +238,7 @@ func (t *tgwebListener) serveAPI(w http.ResponseWriter, req *http.Request) {
 }
 
 func (t *tgwebListener) notFound(w http.ResponseWriter) {
-	// аутентифицированный запрос с неверным состоянием → локальный 404 без кэша
+	// an authenticated request in a wrong state → a local 404 without caching
 	w.Header().Set("Cache-Control", "no-store")
 	http.NotFound(w, nil)
 }
@@ -250,7 +250,7 @@ func (t *tgwebListener) handleSession(w http.ResponseWriter, req *http.Request) 
 		return
 	}
 
-	// тело = один HELLO-кадр (<=64 байт); читаем целиком, лишнее — отказ
+	// body = a single HELLO frame (<=64 bytes); read it whole, anything more is a rejection
 	body, err := io.ReadAll(io.LimitReader(req.Body, 65))
 	if err != nil || len(body) > 64 {
 		t.notFound(w)
@@ -272,12 +272,12 @@ func (t *tgwebListener) handleSession(w http.ResponseWriter, req *http.Request) 
 		t.notFound(w)
 		return
 	}
-	delete(t.bootstrap, bsToken) // одноразовый
+	delete(t.bootstrap, bsToken) // one-time
 	t.bsMu.Unlock()
 
 	sessToken := newToken()
 	t.sessMu.Lock()
-	for k, s := range t.sessions { // сессии, к которым так и не подключили носитель
+	for k, s := range t.sessions { // sessions whose carrier never attached
 		if !s.attached && now.Sub(s.created) > sessionAttachTTL {
 			delete(t.sessions, k)
 		}
@@ -308,7 +308,7 @@ func (t *tgwebListener) handleWS(w http.ResponseWriter, req *http.Request) {
 	t.sessMu.Lock()
 	sess, ok := t.sessions[sessToken]
 	if ok && sess.attached {
-		ok = false // второй носитель на ту же сессию запрещён
+		ok = false // a second carrier for the same session is forbidden
 	}
 	if ok {
 		sess.attached = true
@@ -318,15 +318,15 @@ func (t *tgwebListener) handleWS(w http.ResponseWriter, req *http.Request) {
 		t.notFound(w)
 		return
 	}
-	// сессия живёт ровно столько, сколько её носитель
+	// the session lives exactly as long as its carrier
 	defer func() {
 		t.sessMu.Lock()
 		delete(t.sessions, sessToken)
 		t.sessMu.Unlock()
 	}()
 
-	// relay обязан вернуть ТОЧНЫЙ subprotocol запроса (tproxy-v1.<token>);
-	// статический Upgrader.Subprotocols для токена не подходит.
+	// the relay must return the EXACT subprotocol of the request (tproxy-v1.<token>);
+	// a static Upgrader.Subprotocols does not fit a per-request token.
 	ws, err := t.upgrader.Upgrade(w, req, http.Header{"Sec-Websocket-Protocol": {protos[0]}})
 	if err != nil {
 		return
@@ -334,23 +334,23 @@ func (t *tgwebListener) handleWS(w http.ResponseWriter, req *http.Request) {
 	t.relayWS(ws)
 }
 
-// tgStream — один логический поток: канал в бэкенд + учёт кредитов.
+// tgStream is one logical stream: a pipe to the backend plus credit accounting.
 //
-// Flow control (PROTOCOL.md): каждое направление стартует с 4 MiB кредита.
-//   - клиент → relay: клиент шлёт DATA в пределах кредита; relay возвращает WINDOW
-//     только после того, как байты ушли в бэкенд (writer-горутина);
-//   - relay → клиент: pump читает бэкенд только пока есть кредит, выданный клиентом;
-//     WINDOW от клиента кредит пополняет.
+// Flow control (PROTOCOL.md): each direction starts with a 4 MiB credit.
+//   - client → relay: the client sends DATA within the credit; the relay returns
+//     WINDOW only after the bytes have been written to the backend (writer goroutine);
+//   - relay → client: the pump reads the backend only while the credit issued by
+//     the client lasts; a WINDOW from the client replenishes the credit.
 type tgStream struct {
 	id      uint32
-	backend net.Conn // конец net.Pipe, отданный бэкенду (mtglib)
-	conn    net.Conn // наш конец
+	backend net.Conn // the net.Pipe end handed to the backend (mtglib)
+	conn    net.Conn // our end
 
 	mu        sync.Mutex
 	cond      *sync.Cond
-	sendCred  int64    // сколько байт ещё можно отправить клиенту
-	recvQueue [][]byte // принятые от клиента, ещё не записанные в бэкенд
-	recvBytes int64    // их суммарный размер (≤ streamWindow)
+	sendCred  int64    // how many bytes may still be sent to the client
+	recvQueue [][]byte // received from the client, not yet written to the backend
+	recvBytes int64    // their total size (≤ streamWindow)
 	closed    bool
 }
 
@@ -374,12 +374,12 @@ func (s *tgStream) close() {
 	s.backend.Close()
 }
 
-// enqueue принимает DATA от клиента; false — нарушение кредита (клиент послал больше окна).
+// enqueue accepts DATA from the client; false means a credit violation (the client sent more than the window).
 func (s *tgStream) enqueue(payload []byte) (ok bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
-		return true // поздний DATA после закрытия — игнорируем
+		return true // late DATA after close — ignore
 	}
 	if s.recvBytes+int64(len(payload)) > streamWindow {
 		return false
@@ -390,7 +390,7 @@ func (s *tgStream) enqueue(payload []byte) (ok bool) {
 	return true
 }
 
-// addCredit — WINDOW от клиента; false — переполнение кредита (нарушение).
+// addCredit applies a WINDOW from the client; false means credit overflow (a violation).
 func (s *tgStream) addCredit(delta uint32) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -402,7 +402,7 @@ func (s *tgStream) addCredit(delta uint32) bool {
 	return true
 }
 
-// writer пишет принятые от клиента байты в бэкенд и возвращает кредит.
+// writer writes the bytes received from the client to the backend and returns credit.
 func (s *tgStream) writer(sendFrame func([]byte) error) {
 	for {
 		s.mu.Lock()
@@ -417,7 +417,7 @@ func (s *tgStream) writer(sendFrame func([]byte) error) {
 		s.recvQueue = s.recvQueue[1:]
 		s.mu.Unlock()
 
-		// Write блокируется, пока бэкенд не вычитает (net.Pipe) — это и есть backpressure
+		// Write blocks until the backend reads it (net.Pipe) — this is the backpressure
 		if _, err := s.conn.Write(chunk); err != nil {
 			return
 		}
@@ -432,7 +432,7 @@ func (s *tgStream) writer(sendFrame func([]byte) error) {
 	}
 }
 
-// pump читает бэкенд и шлёт DATA клиенту в пределах выданного им кредита.
+// pump reads the backend and sends DATA to the client within the credit it issued.
 func (s *tgStream) pump(sendFrame func([]byte) error) (readErr error) {
 	buf := make([]byte, maxDataChunk)
 	for {
@@ -465,7 +465,7 @@ func (s *tgStream) pump(sendFrame func([]byte) error) (readErr error) {
 	}
 }
 
-// relayWS — мультиплексирование кадров WebSocket <-> логические потоки.
+// relayWS multiplexes WebSocket frames <-> logical streams.
 func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 	defer ws.Close()
 
@@ -485,7 +485,7 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 
 	done := make(chan struct{})
 	defer close(done)
-	go func() { // relay пингует носитель; молчание дольше wsDeadAfter рвёт чтение
+	go func() { // the relay pings the carrier; silence longer than wsDeadAfter breaks the read
 		tk := time.NewTicker(wsPingPeriod)
 		defer tk.Stop()
 		for {
@@ -502,7 +502,7 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 
 	var mu sync.Mutex
 	streams := make(map[uint32]*tgStream)
-	closedIDs := make(map[uint32]struct{}) // надгробия: id повторно использовать нельзя
+	closedIDs := make(map[uint32]struct{}) // tombstones: an id must not be reused
 	var closedOrder []uint32
 
 	closeStream := func(id uint32) {
@@ -514,11 +514,11 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 			s.close()
 		}
 	}
-	abortStream := func(id uint32) { // CLOSE клиенту + закрытие (CLOSE — abort, не half-close)
+	abortStream := func(id uint32) { // CLOSE to the client + close (CLOSE is an abort, not a half-close)
 		_ = sendFrame(encodeFrame(frameCLOSE, id, nil))
 		closeStream(id)
 	}
-	defer func() { // потеря носителя закрывает все потоки
+	defer func() { // losing the carrier closes all streams
 		mu.Lock()
 		all := make([]*tgStream, 0, len(streams))
 		for _, s := range streams {
@@ -549,7 +549,7 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 		go t.serve(c2)
 		go st.writer(sendFrame)
 		go func() {
-			if st.pump(sendFrame) != nil { // бэкенд закрыл/упал → CLOSE клиенту
+			if st.pump(sendFrame) != nil { // the backend closed/died → CLOSE to the client
 				mu.Lock()
 				_, still := streams[id]
 				if still {
@@ -585,7 +585,7 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 	for {
 		mt, msg, err := ws.ReadMessage()
 		if err != nil || mt != websocket.BinaryMessage {
-			return // носитель умер / текстовое сообщение — сессия закрывается
+			return // the carrier died / a text message — the session is closed
 		}
 		_ = ws.SetReadDeadline(time.Now().Add(wsDeadAfter))
 		frames, err := parseFrames(msg)
@@ -608,9 +608,9 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 				s := streams[f.id]
 				mu.Unlock()
 				if s == nil {
-					continue // поздний DATA после закрытия (гонка CLOSE)
+					continue // late DATA after close (CLOSE race)
 				}
-				if !s.enqueue(f.payload) { // превышен кредит — нарушение для этого потока
+				if !s.enqueue(f.payload) { // credit exceeded — a violation for this stream
 					markClosed(f.id)
 					abortStream(f.id)
 				}
@@ -636,16 +636,16 @@ func (t *tgwebListener) relayWS(ws *websocket.Conn) {
 				closeStream(f.id)
 
 			case framePONG:
-				// PING relay не шлёт (liveness — WS ping/pong)
+				// the relay sends no PING (liveness is the WS ping/pong)
 
 			default:
-				return // неизвестный/недопустимый от клиента кадр — ошибка протокола
+				return // an unknown/invalid frame from the client — protocol error
 			}
 		}
 	}
 }
 
-// servePublic — обычный сайт для всех остальных запросов (маскировка).
+// servePublic serves an ordinary site for all other requests (camouflage).
 func (t *tgwebListener) servePublic(w http.ResponseWriter, req *http.Request) {
 	if t.cfg.PublicDir != "" {
 		path := filepath.Join(t.cfg.PublicDir, filepath.Clean("/"+req.URL.Path))
@@ -659,7 +659,7 @@ func (t *tgwebListener) servePublic(w http.ResponseWriter, req *http.Request) {
 <body><h1>It works</h1><p>Proxy hub is running.</p></body></html>`, t.host)
 }
 
-// --- кадры ---
+// --- frames ---
 
 const (
 	frameOPEN    = 0x01
@@ -673,7 +673,7 @@ const (
 	frameBYE     = 0x1f
 )
 
-// sharedFrame — type:u8 | stream_id:u24 | payload_length:u32 | payload.
+// sharedFrame is type:u8 | stream_id:u24 | payload_length:u32 | payload.
 type sharedFrame struct {
 	typ     byte
 	id      uint32
@@ -722,9 +722,10 @@ func encodeFrame(typ byte, id uint32, payload []byte) []byte {
 	return out
 }
 
-// newToken — opaque 32-байтный токен (43 символа base64url): 16 байт nonce +
-// 16 байт усечённого HMAC (signing key — случайный ключ процесса). Подлинность
-// сессии устанавливает таблица sessions; MAC лишь соответствует форме токена в спеке.
+// newToken is an opaque 32-byte token (43 base64url chars): 16 bytes of nonce +
+// 16 bytes of truncated HMAC (the signing key is a random per-process key). Session
+// authenticity is established by the sessions table; the MAC merely matches the
+// token shape from the spec.
 var processSignKey = func() []byte {
 	k := make([]byte, 32)
 	if _, err := rand.Read(k); err != nil {

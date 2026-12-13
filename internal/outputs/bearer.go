@@ -17,9 +17,9 @@ import (
 	"proxyhub/internal/router"
 )
 
-// bearerOutput — HTTP CONNECT к внешнему прокси с Bearer-авторизацией
-// (Proxy-Authorization: Bearer <token>). Адрес прокси и источник токена
-// задаются в конфиге, в коде — ничего захардкожено.
+// bearerOutput — HTTP CONNECT to an external proxy with Bearer authorization
+// (Proxy-Authorization: Bearer <token>). The proxy address and the token
+// source are set in the config; nothing is hardcoded in the code.
 type bearerOutput struct {
 	name     string
 	upstream string
@@ -30,7 +30,7 @@ type bearerOutput struct {
 	tokenEnv     string
 	tokenFile    string
 
-	// кэш токена: исполнение команды на каждое соединение — дорого и шумно.
+	// token cache: running the command per connection is expensive and noisy.
 	cachedToken atomic.Value // tokenCache
 	lastError   atomic.Value // string
 	stats
@@ -57,7 +57,7 @@ func newBearer(cfg config.OutputConfig, log *logx.Logger) (*bearerOutput, error)
 	return b, nil
 }
 
-// loadToken получает токен (кэш 60 секунд; force — игнорируя кэш).
+// loadToken fetches the token (a 60-second cache; force — ignoring the cache).
 func (b *bearerOutput) loadToken(force bool) (string, error) {
 	if !force {
 		if t, ok := b.cachedToken.Load().(tokenCache); ok && time.Now().Before(t.valid) {
@@ -88,7 +88,7 @@ func (b *bearerOutput) loadToken(force bool) (string, error) {
 	return token, nil
 }
 
-// fingerprintToken — для логов: первые 8 байт sha256 токена (сам токен не логируем).
+// fingerprintToken — for logs: the first 8 bytes of the token's sha256 (the token itself is never logged).
 func fingerprintToken(t string) string {
 	sum := sha256.Sum256([]byte(t))
 	return fmt.Sprintf("%x", sum[:4])
@@ -113,7 +113,7 @@ func (b *bearerOutput) DialContext(ctx context.Context, network, addr string) (n
 	atomic.AddUint64(&b.dials, 1)
 	conn, err := b.dialOnce(ctx, network, addr, false)
 	if err != nil {
-		// токен мог протухнуть — один повтор с принудительным обновлением
+		// the token may have expired — one retry with a forced refresh
 		if strings.Contains(err.Error(), "407") {
 			conn, err = b.dialOnce(ctx, network, addr, true)
 		}
@@ -151,7 +151,7 @@ func (b *bearerOutput) dialOnce(ctx context.Context, network, addr string, force
 		pconn.Close()
 		return nil, fmt.Errorf("read CONNECT response: %w", err)
 	}
-	// Drain заголовков ответа прокси
+	// Drain the proxy response headers
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {
@@ -170,11 +170,11 @@ func (b *bearerOutput) dialOnce(ctx context.Context, network, addr string, force
 	}
 	b.log.Debugf("CONNECT %s: OK (token %s…)", addr, fingerprintToken(token)[:8])
 
-	// байты, уже прочитанные из буфера, потерять нельзя — оборачиваем
+	// bytes already consumed from the buffer must not be lost — wrap it
 	return &bufferedConn{Conn: pconn, br: br}, nil
 }
 
-// bufferedConn — conn, у которого часть байт уже в bufio.Reader.
+// bufferedConn — a conn with some bytes already sitting in a bufio.Reader.
 type bufferedConn struct {
 	net.Conn
 	br *bufio.Reader

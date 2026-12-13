@@ -1,30 +1,34 @@
-// wsprobe-loopback — зонд wstun-релея БЕЗ Cloudflare: коннект к origin-порту
-// wstun напрямую (по умолчанию 127.0.0.1:2096 на самом сервере), TLS с
-// InsecureSkipVerify (серт self-signed), затем кадр-адрес и TLS-до-цели
-// сквозь туннель. Обёртка loggingConn печатает каждый Write/Read с
-// таймстампом и размером — видно, на каком сообщении встаёт поток.
+// wsprobe-loopback — a probe of the wstun relay WITHOUT Cloudflare: a direct
+// connection to the wstun origin port (default 127.0.0.1:2096 on the server
+// itself), TLS with InsecureSkipVerify (self-signed cert), then the address
+// frame and TLS-to-target through the tunnel. The loggingConn wrapper prints
+// every Write/Read with a timestamp and size — showing which message stalls
+// the stream.
 //
-// Изоляция звеньев (кейс 13.12.2026):
-//   - зонд с клиента через CDN — клиент↔CDN↔origin
-//   - зонд с сервера через CDN — исключает клиента и национальный фильтр
-//   - ЗДЕСЬ (loopback)      — исключает и CF: остаётся только wstun-релей
+// Link isolation (case of 13.12.2026):
+//   - probe from the client via CDN — client↔CDN↔origin
+//   - probe from the server via CDN — rules out the client and the national filter
+//   - HERE (loopback)      — rules out CF too: only the wstun relay remains
 //
-// Переменные окружения:
-//   TOKEN   — секрет wstun (файл wss.token на сервере); обязателен
-//   TARGET  — цель "host:port" (по умолчанию www.cloudflare.com:443)
-//   ORIGIN  — адрес wstun (по умолчанию 127.0.0.1:2096)
-//   SOCKS   — socks5-прокси для диала до ORIGIN, "host:port" (напр. WARP
-//             через wireproxy); пусто = прямой диал
-//   PATHQ   — путь запроса к цели (по умолчанию "/"); для теста объёма
-//             цельтесь в speed.cloudflare.com и "/__down?bytes=2000000" —
-//             ответ дочитывается целиком и печатается объём (ДПИ-обрезка
-//             видна как «+NБ тела» на порядке сотен байт вместо мегабайт)
-//   SNI     — ServerName для TLS к wstun (по умолчанию t1.example.com)
-//   N       — попыток (по умолчанию 3)
+// Environment variables:
 //
-// Запуск на сервере (сборка на любой машине с Go: CGO_ENABLED=0 GOOS=linux GOARCH=amd64):
-//   go build -o /tmp/loopprobe ./tools/wsprobe/loopback && scp … &&:
-//   export TOKEN=$(tr -d '[:space:]' < wss.token); TARGET=duckduckgo.com:443 ./loopprobe
+//	TOKEN   — the wstun secret (the wss.token file on the server); required
+//	TARGET  — the target "host:port" (default www.cloudflare.com:443)
+//	ORIGIN  — the wstun address (default 127.0.0.1:2096)
+//	SOCKS   — a socks5 proxy for dialing to ORIGIN, "host:port" (e.g. WARP
+//	          via wireproxy); empty = direct dial
+//	PATHQ   — the request path to the target (default "/"); for a volume
+//	          test aim at speed.cloudflare.com and "/__down?bytes=2000000" —
+//	          the response is read in full and the volume is printed (a DPI
+//	          trim shows up as "+NB of body" in the hundreds of bytes
+//	          instead of megabytes)
+//	SNI     — ServerName for TLS to wstun (default t1.example.com)
+//	N       — attempts (default 3)
+//
+// Running on the server (build on any machine with Go: CGO_ENABLED=0 GOOS=linux GOARCH=amd64):
+//
+//	go build -o /tmp/loopprobe ./tools/wsprobe/loopback && scp … &&:
+//	export TOKEN=$(tr -d '[:space:]' < wss.token); TARGET=duckduckgo.com:443 ./loopprobe
 package main
 
 import (
@@ -46,7 +50,7 @@ var t0 = time.Now()
 
 func ms() string { return fmt.Sprintf("%6.0fms", float64(time.Since(t0).Microseconds())/1000.0) }
 
-// loggingConn — трассировка каждого обмена по проводу wstun-туннеля.
+// loggingConn — tracing every exchange over the wire of the wstun tunnel.
 type loggingConn struct {
 	net.Conn
 	tag string
@@ -74,7 +78,7 @@ func minInt(a, b int) int {
 	return b
 }
 
-// encodeAddr — первый кадр туннеля: порт BE + ATYP 2 (домен), как в
+// encodeAddr — the tunnel's first frame: BE port + ATYP 2 (domain), as in
 // outputs.encodeAddrVless.
 func encodeAddr(host string, port int) []byte {
 	out := make([]byte, 0, 2+1+1+len(host))
@@ -87,8 +91,8 @@ func encodeAddr(host string, port int) []byte {
 	return out
 }
 
-// tunConn — минимальный net.Conn поверх WS. КРИТИЧНО: сообщение дочитывается
-// до конца в буфер — ровно тот баг, ради которого зонд существует.
+// tunConn — a minimal net.Conn over WS. CRITICAL: the message is read
+// to the end into a buffer — exactly the bug this probe exists for.
 type tunConn struct {
 	ws   *websocket.Conn
 	rbuf []byte
@@ -205,10 +209,10 @@ func main() {
 			tc.Close()
 			continue
 		}
-		// докачиваем тело и считаем объём — тест на ДПИ-обрезку данных
+		// drain the body and count the volume — the DPI-trim test
 		total, _ := io.Copy(io.Discard, rd)
 		ok++
-		fmt.Printf("%s ответ цели: %q (+%dБ тела, всего %dБ)\n", ms(), line, total, total + int64(len(line)))
+		fmt.Printf("%s ответ цели: %q (+%dБ тела, всего %dБ)\n", ms(), line, total, total+int64(len(line)))
 		tc.Close()
 	}
 	fmt.Printf("=== ИТОГ: ok=%d fail=%d ===\n", ok, fail)
@@ -217,8 +221,8 @@ func main() {
 	}
 }
 
-// socksDial — минимальный socks5-CONNECT (без аутентификации), чтобы не
-// тянуть зависимость: приветствие, CONNECT на host:port, чтение ответа.
+// socksDial — a minimal socks5-CONNECT (no authentication) to avoid pulling
+// in a dependency: greeting, CONNECT to host:port, reading the reply.
 func socksDial(socksAddr, target string) (net.Conn, error) {
 	d, err := net.DialTimeout("tcp", socksAddr, 5*time.Second)
 	if err != nil {
@@ -279,7 +283,7 @@ func socksDial(socksAddr, target string) (net.Conn, error) {
 	return d, nil
 }
 
-// dialWSTun — TCP → TLS (InsecureSkipVerify) → WS-upgrade, с трассировкой фаз.
+// dialWSTun — TCP → TLS (InsecureSkipVerify) → WS-upgrade, with phase tracing.
 func dialWSTun(origin, sni, token, socks string) (*websocket.Conn, error) {
 	var lc *loggingConn
 	var tlsConn *tls.Conn
@@ -297,7 +301,7 @@ func dialWSTun(origin, sni, token, socks string) (*websocket.Conn, error) {
 		lc = &loggingConn{Conn: raw, tag: "ws"}
 	}
 	fmt.Printf("%s tcp ok (через %s)\n", ms(), map[bool]string{true: "socks " + socks, false: "direct"}[socks != ""])
-	tlsConn = tls.Client(lc, &tls.Config{InsecureSkipVerify: true, ServerName: sni}) // self-signed origin-серт
+	tlsConn = tls.Client(lc, &tls.Config{InsecureSkipVerify: true, ServerName: sni}) // self-signed origin cert
 	if err := tlsConn.HandshakeContext(context.Background()); err != nil {
 		lc.Conn.Close()
 		return nil, fmt.Errorf("tls: %w", err)
@@ -305,7 +309,7 @@ func dialWSTun(origin, sni, token, socks string) (*websocket.Conn, error) {
 	fmt.Printf("%s tls-to-wstun ok\n", ms())
 	d := websocket.Dialer{
 		NetDialTLSContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-			return tlsConn, nil // TLS уже поднят выше
+			return tlsConn, nil // TLS is already established above
 		},
 		HandshakeTimeout: 10 * time.Second,
 	}

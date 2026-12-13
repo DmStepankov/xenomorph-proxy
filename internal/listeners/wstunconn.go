@@ -1,7 +1,7 @@
-// wstunconn — адаптер gorilla-соединения под net.Conn на серверной стороне
-// (зеркало outputs.wsNetConn): Write = binary-сообщение, Read = чтение с
-// ping/pong; keepalive = ping каждые wstunPingInterval, тишина дольше
-// wstunIdleTimeout = разрыв.
+// wstunconn adapts a gorilla connection to net.Conn on the server side
+// (a mirror of outputs.wsNetConn): Write = a binary message, Read = reading with
+// ping/pong; keepalive = a ping every wstunPingInterval, silence longer than
+// wstunIdleTimeout = disconnect.
 package listeners
 
 import (
@@ -13,8 +13,8 @@ import (
 )
 
 type wstunConn struct {
-	ws       *websocket.Conn
-	done     chan struct{}
+	ws        *websocket.Conn
+	done      chan struct{}
 	closeOnce sync.Once
 }
 

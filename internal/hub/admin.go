@@ -1,6 +1,6 @@
-// Package admin — минималистичный веб-интерфейс: индикаторы состояния,
-// централизованный просмотр логов (SSE), редактирование списков сайтов,
-// hot-reload, генерация PAC.
+// Package admin — a minimalist web UI: status indicators,
+// centralized log viewing (SSE), editing of site lists,
+// hot-reload, PAC generation.
 package hub
 
 import (
@@ -19,16 +19,16 @@ import (
 	"proxyhub/internal/router"
 )
 
-// version — версия сборки (задаётся -ldflags).
+// version — build version (set via -ldflags).
 var version = "dev"
 
-// Admin — HTTP-сервер управления.
+// Admin — the management HTTP server.
 type Admin struct {
 	hub *Hub
 	mux *http.ServeMux
 }
 
-// NewAdmin создаёт сервер админки.
+// NewAdmin creates the admin UI server.
 func NewAdmin(h *Hub) *Admin {
 	a := &Admin{hub: h, mux: http.NewServeMux()}
 	a.mux.HandleFunc("/", a.auth(a.handleIndex))
@@ -48,7 +48,7 @@ func NewAdmin(h *Hub) *Admin {
 	return a
 }
 
-// Run запускает HTTP-сервер админки.
+// Run starts the admin UI HTTP server.
 func (a *Admin) Run(ctx context.Context) error {
 	srv := &http.Server{Addr: a.hub.cfg.Admin.Listen, Handler: a.mux}
 	go func() {
@@ -58,10 +58,11 @@ func (a *Admin) Run(ctx context.Context) error {
 	return srv.ListenAndServe()
 }
 
-// auth — проверка токена. Токен пуст → админка без авторизации (конфиг допускает
-// это только при loopback-listen, см. config.validateAdmin). Токен задан →
-// требуется всегда, без исключения для loopback: за реверс-прокси на той же
-// машине все запросы приходят с 127.0.0.1, и такое исключение обнулило бы защиту.
+// auth — token check. Empty token → the admin UI runs without authorization
+// (the config allows this only with a loopback listen, see config.validateAdmin).
+// Token set → always required, with no loopback exception: behind a reverse
+// proxy on the same machine every request arrives from 127.0.0.1, and such
+// an exception would nullify the protection.
 func (a *Admin) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		token := a.hub.cfg.Admin.Token
@@ -69,7 +70,7 @@ func (a *Admin) auth(next http.HandlerFunc) http.HandlerFunc {
 			next(w, req)
 			return
 		}
-		got := req.URL.Query().Get("token") // EventSource не умеет заголовки
+		got := req.URL.Query().Get("token") // EventSource cannot send headers
 		if h, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer "); ok {
 			got = h
 		}
@@ -78,8 +79,8 @@ func (a *Admin) auth(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if req.URL.Path == "/" {
-			// страница входа вместо голого 401: токен вводится один раз,
-			// UI сохраняет его в localStorage и дальше ходит сам.
+			// a login page instead of a bare 401: the token is entered once,
+			// the UI stores it in localStorage and keeps using it on its own.
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			w.WriteHeader(http.StatusUnauthorized)
 			_, _ = w.Write([]byte(loginHTML))
@@ -90,8 +91,8 @@ func (a *Admin) auth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-// handleOutput — GET: YAML-конфиг плагина; PUT: применить YAML-фрагмент
-// (валидация построением + пересоздание плагина + запись config.yaml).
+// handleOutput — GET: the plugin's YAML config; PUT: apply a YAML fragment
+// (validation by building + plugin rebuild + writing config.yaml).
 func (a *Admin) handleOutput(w http.ResponseWriter, req *http.Request) {
 	name := req.PathValue("name")
 	switch req.Method {
@@ -119,7 +120,7 @@ func (a *Admin) handleOutput(w http.ResponseWriter, req *http.Request) {
 	}
 }
 
-// handleOutputReload — POST: пересоздать плагин из его конфига (кнопка ↻).
+// handleOutputReload — POST: rebuild a plugin from its config (the ↻ button).
 func (a *Admin) handleOutputReload(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -132,7 +133,7 @@ func (a *Admin) handleOutputReload(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleServiceRestart — POST: graceful выход кодом 0 (супервизор поднимет).
+// handleServiceRestart — POST: graceful exit with code 0 (the supervisor brings it back).
 func (a *Admin) handleServiceRestart(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -142,8 +143,8 @@ func (a *Admin) handleServiceRestart(w http.ResponseWriter, req *http.Request) {
 	a.hub.RestartService()
 }
 
-// handleDefaultOutput — POST: смена default-выхода роутера на лету
-// (тело: {"output": "имя"}); атомарная пересборка таблицы.
+// handleDefaultOutput — POST: change the router's default output on the fly
+// (body: {"output": "name"}); atomic table rebuild.
 func (a *Admin) handleDefaultOutput(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -163,8 +164,8 @@ func (a *Admin) handleDefaultOutput(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleOutputEnable / handleOutputDisable — POST: тумблер «в эксплуатации»
-// (идемпотентен; выведенный плагин = 502 его группам).
+// handleOutputEnable / handleOutputDisable — POST: the "in service" toggle
+// (idempotent; a disabled plugin returns 502 to its groups).
 func (a *Admin) handleOutputEnable(w http.ResponseWriter, req *http.Request) {
 	a.outputToggle(w, req, true)
 }
@@ -185,8 +186,8 @@ func (a *Admin) outputToggle(w http.ResponseWriter, req *http.Request, on bool) 
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleRuleOutput — POST: переназначение «правило/группа → плагин»
-// (тело: {"output": "имя"}); атомарная пересборка таблицы.
+// handleRuleOutput — POST: reassigning "rule/group → plugin"
+// (body: {"output": "name"}); atomic table rebuild.
 func (a *Admin) handleRuleOutput(w http.ResponseWriter, req *http.Request) {
 	if req.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -206,7 +207,7 @@ func (a *Admin) handleRuleOutput(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// --- обработчики ---
+// --- handlers ---
 
 func (a *Admin) handleIndex(w http.ResponseWriter, req *http.Request) {
 	if req.URL.Path != "/" {
@@ -289,7 +290,7 @@ func (a *Admin) handleLogs(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-store")
 
-	// история
+	// history
 	for _, line := range a.hub.root.Snapshot(2000) {
 		fmt.Fprintf(w, "data: %s\n\n", logLineJSON(line))
 	}
@@ -378,9 +379,9 @@ func (a *Admin) handleReload(w http.ResponseWriter, req *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handlePAC — генерация PAC-файла из текущих правил
-// (преемник gen-pac.sh из maintenance): доменные правила — массивом,
-// CIDR-правила — через dnsResolve+isInNet.
+// handlePAC — PAC file generation from the current rules
+// (successor of gen-pac.sh from maintenance): domain rules as an array,
+// CIDR rules via dnsResolve+isInNet.
 func (a *Admin) handlePAC(w http.ResponseWriter, req *http.Request) {
 	proxyType := req.URL.Query().Get("type") // socks5|http
 	if proxyType != "http" {
@@ -399,7 +400,7 @@ func (a *Admin) handlePAC(w http.ResponseWriter, req *http.Request) {
 	fmt.Fprint(w, "// Автогенерируется proxy hub — не редактировать вручную\n")
 	fmt.Fprint(w, "function FindProxyForURL(url, host) {\n")
 	fmt.Fprint(w, "    if (isPlainHostName(host) || shExpMatch(host, \"localhost*\")) return \"DIRECT\";\n")
-	// приватные сети — всегда мимо прокси (роутеры/локальные админки)
+	// private networks — always bypass the proxy (routers/local admin panels)
 	for _, priv := range []string{"10.0.0.0|255.0.0.0", "172.16.0.0|255.240.0.0", "192.168.0.0|255.255.0.0", "100.64.0.0|255.192.0.0", "127.0.0.0|255.0.0.0"} {
 		p := strings.SplitN(priv, "|", 2)
 		fmt.Fprintf(w, "    if (isInNet(dnsResolve(host), %q, %q)) return \"DIRECT\";\n", p[0], p[1])
@@ -427,7 +428,7 @@ func (a *Admin) handlePAC(w http.ResponseWriter, req *http.Request) {
 	fmt.Fprintf(w, "        if (host === proxied[i] || host.endsWith(\".\" + proxied[i])) return \"%s\";\n", proxyStr)
 	fmt.Fprint(w, "    }\n")
 
-	// CIDR-правила (например Telegram): совпадение по резолву домена
+	// CIDR rules (e.g. Telegram): match by domain resolution
 	for _, cidr := range cidrEntries {
 		fmt.Fprintf(w, "    if (isInNet(dnsResolve(host), %q)) return %q;\n", cidr, proxyStr)
 	}

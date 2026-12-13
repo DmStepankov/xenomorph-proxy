@@ -1,4 +1,4 @@
-// Package listeners — входные интерфейсы hub'а: http, socks5, mtproto, tgweb.
+// Package listeners — the hub's inbound interfaces: http, socks5, mtproto, tgweb.
 package listeners
 
 import (
@@ -17,7 +17,7 @@ import (
 	"proxyhub/internal/router"
 )
 
-// Listener — входной интерфейс.
+// Listener is an inbound interface.
 type Listener interface {
 	Name() string
 	Addr() string
@@ -26,7 +26,7 @@ type Listener interface {
 	Run(ctx context.Context) error
 }
 
-// common — общие поля слушателей.
+// common holds the fields shared by all listeners.
 type common struct {
 	cfg    config.ListenerConfig
 	router *router.Router
@@ -38,7 +38,7 @@ func (c *common) Name() string  { return c.cfg.Name }
 func (c *common) Addr() string  { return c.cfg.Listen }
 func (c *common) Healthy() bool { return c.up.Load() }
 
-// serveLoop — стандартный accept-цикл с восстановлением после паники.
+// serveLoop is the standard accept loop with panic recovery.
 func serveLoop(ctx context.Context, ln net.Listener, log *logx.Logger, handle func(net.Conn)) {
 	go func() {
 		<-ctx.Done()
@@ -68,12 +68,12 @@ func serveLoop(ctx context.Context, ln net.Listener, log *logx.Logger, handle fu
 	}
 }
 
-// checkPrivate — защита от пивота в приватные сети через публично слушающий хаб.
+// checkPrivate guards against pivoting into private networks through a publicly listening hub.
 func checkPrivate(host string) bool {
 	ips := []net.IP{net.ParseIP(host)}
 	if ips[0] == nil {
-		// домен — не запрещаем (маршрутизация по правилам); запрещать приватные
-		// DNS-имена здесь нельзя (в корпоративной сети есть внутренние домены)
+		// a hostname — do not block it (routing is rule-based); blocking private
+		// DNS names here would be wrong (corporate networks have internal domains)
 		return false
 	}
 	private := []string{
@@ -96,9 +96,9 @@ func checkPrivate(host string) bool {
 	return false
 }
 
-// dialTarget — общая логика CONNECT/цели: resolve output → dial.
-// Возвращает upstream-коннект, сам плагин и его имя, либо ошибку
-// (листенер сам решает, как ответить клиенту).
+// dialTarget is the shared CONNECT/target logic: resolve output → dial.
+// Returns the upstream connection, the plugin itself and its name, or an error
+// (the listener decides how to answer the client).
 func dialTarget(ctx context.Context, r *router.Router, host, port string, allowPrivate bool) (net.Conn, router.Output, string, error) {
 	if port == "" {
 		port = "80"
@@ -113,8 +113,8 @@ func dialTarget(ctx context.Context, r *router.Router, host, port string, allowP
 	return conn, out, out.Name(), err
 }
 
-// relay — двусторонняя перекачка до закрытия любой из сторон.
-// По завершении первой стороны обе закрываются — это разблокирует вторую копию.
+// relay pumps data both ways until either side closes.
+// Once the first direction finishes, both are closed — this unblocks the other copy.
 func relay(a, b net.Conn) {
 	done := make(chan struct{}, 2)
 	go func() {
@@ -130,7 +130,7 @@ func relay(a, b net.Conn) {
 	_ = b.Close()
 }
 
-// httpListener — HTTP-прокси (CONNECT + абсолютный URI).
+// httpListener is an HTTP proxy (CONNECT + absolute URI).
 type httpListener struct {
 	common
 }
@@ -170,7 +170,7 @@ func (h *httpListener) handle(conn net.Conn) {
 		proto = fields[2]
 	}
 
-	// заголовки запроса читаем ОДИН раз (нужны для пересылки в plain-HTTP)
+	// request headers are read ONCE (needed for forwarding over plain HTTP)
 	var headers strings.Builder
 	for {
 		line, err := br.ReadString('\n')
@@ -203,11 +203,11 @@ func (h *httpListener) handle(conn net.Conn) {
 		relay(conn, up)
 		up.Close()
 	default:
-		// plain HTTP: абсолютный URI вида http://host:port/path.
-		// Плагину-HTTP-прокси (bearer/kerberos) уходим absolute-form как есть;
-		// прозрачному плагину (direct/vless/awg — цель получит байты как есть)
-		// переписываем в origin-form («POST /api»): абсолютный URI валиден
-		// только клиент→прокси, серверы целей на него отвечают 414.
+		// plain HTTP: an absolute URI of the form http://host:port/path.
+		// To an HTTP-proxy plugin (bearer/kerberos) we pass the absolute-form as is;
+		// for a transparent plugin (direct/vless/awg — the target receives the bytes
+		// as is) we rewrite to origin-form ("POST /api"): an absolute URI is valid
+		// only client→proxy, target servers reply 414 to it.
 		if !strings.HasPrefix(target, "http://") {
 			fmt.Fprintf(conn, "HTTP/1.1 405 Method Not Allowed\r\n\r\n")
 			return
@@ -234,7 +234,7 @@ func (h *httpListener) handle(conn net.Conn) {
 		h.log.Infof("%s %s -> %s", method, target, outName)
 		reqTarget := target
 		switch out.Kind() {
-		case "bearer", "kerberos": // апстрим — HTTP-прокси: absolute-form обязателен
+		case "bearer", "kerberos": // upstream is an HTTP proxy: absolute-form is required
 		default:
 			reqTarget = originPath
 		}

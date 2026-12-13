@@ -1,4 +1,4 @@
-// Package config — YAML-конфигурация proxy hub.
+// Package config implements YAML configuration for the proxy hub.
 package config
 
 import (
@@ -12,7 +12,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Config — корневая конфигурация.
+// Config is the root configuration.
 type Config struct {
 	Log       LogConfig        `yaml:"log"`
 	Admin     AdminConfig      `yaml:"admin"`
@@ -21,40 +21,40 @@ type Config struct {
 	Router    RouterConfig     `yaml:"router"`
 }
 
-// LogConfig — настройки логирования.
+// LogConfig holds logging settings.
 type LogConfig struct {
-	Level    string          `yaml:"level"`  // debug|info|warn|error
-	File     string          `yaml:"file"`   // опциональный файл лога
-	Rotation *RotationConfig `yaml:"rotation"` // nil = дефолты (10МБ × 5)
+	Level    string          `yaml:"level"`    // debug|info|warn|error
+	File     string          `yaml:"file"`     // optional log file
+	Rotation *RotationConfig `yaml:"rotation"` // nil = defaults (10MB × 5)
 }
 
-// RotationConfig — ротация файлового лога: при достижении MaxMB файл
-// архивируется (gzip), хранится не более Keep архивов.
+// RotationConfig configures rotation of the file log: once the file reaches
+// MaxMB it is archived (gzip); at most Keep archives are stored.
 type RotationConfig struct {
-	MaxMB int `yaml:"max_mb"` // размер ротации, МБ
-	Keep  int `yaml:"keep"`   // число хранимых архивов
+	MaxMB int `yaml:"max_mb"` // rotation size, MB
+	Keep  int `yaml:"keep"`   // number of archives to keep
 }
 
-// AdminConfig — встроенный веб-интерфейс управления.
+// AdminConfig is the built-in web admin UI.
 type AdminConfig struct {
-	Listen string `yaml:"listen"` // например 127.0.0.1:31780
-	// Token обязателен (от 16 символов), если listen не loopback; иначе хаб не стартует.
-	// С пустым токеном админка доступна только с loopback.
+	Listen string `yaml:"listen"` // e.g. 127.0.0.1:31780
+	// Token is required (at least 16 characters) when listen is not loopback; otherwise the hub refuses to start.
+	// With an empty token the admin UI is available only from loopback.
 	Token string `yaml:"token"`
 }
 
-// TLSConfig — способ терминирования TLS для tgweb listener'а.
+// TLSConfig is the TLS termination method for the tgweb listener.
 type TLSConfig struct {
-	// Mode: external (TLS снаружи, nginx/caddy), acme (встроенный Let's Encrypt),
-	// cert (свои PEM-файлы).
+	// Mode: external (TLS terminated outside, nginx/caddy), acme (built-in Let's Encrypt),
+	// cert (own PEM files).
 	Mode     string `yaml:"mode"`
 	Cert     string `yaml:"cert"`
 	Key      string `yaml:"key"`
-	CacheDir string `yaml:"cache_dir"` // кэш autocert
-	HTTPPort string `yaml:"http_port"` // порт :80 для ACME HTTP-01 (mode: acme)
+	CacheDir string `yaml:"cache_dir"` // autocert cache
+	HTTPPort string `yaml:"http_port"` // port :80 for ACME HTTP-01 (mode: acme)
 }
 
-// ListenerConfig — входной интерфейс (локальный прокси).
+// ListenerConfig is an input interface (local proxy).
 type ListenerConfig struct {
 	Name   string `yaml:"name"`
 	Type   string `yaml:"type"` // http | socks5 | mtproto | tgweb
@@ -64,135 +64,135 @@ type ListenerConfig struct {
 	Username string `yaml:"username"`
 	Password string `yaml:"password"`
 
-	// http/socks5: разрешить цели в приватных сетях (127/8, 10/8, 172.16/12,
-	// 192.168/16, 169.254/16, ::1, tailnet 100.64/10). По умолчанию запрещено
-	// — защита от пивота внутрь при запуске на публичном сервере.
+	// http/socks5: allow targets in private networks (127/8, 10/8, 172.16/12,
+	// 192.168/16, 169.254/16, ::1, tailnet 100.64/10). Disabled by default —
+	// protection against pivoting inward when running on a public server.
 	AllowPrivate bool `yaml:"allow_private"`
 
-	// mtproto: секрет клиента (ee-... формат mtg).
+	// mtproto: client secret (ee-... mtg format).
 	Secret string `yaml:"secret"`
 
-	// tgweb: публичный домен (A-запись на сервер).
-	Hostname  string    `yaml:"hostname"`   // домен WEB-proxy
-	WebSecret string    `yaml:"web_secret"` // WEB-proxy секрет (hex 16 байт)
+	// tgweb: public domain (A record pointing at the server).
+	Hostname  string    `yaml:"hostname"`   // WEB-proxy domain
+	WebSecret string    `yaml:"web_secret"` // WEB-proxy secret (hex, 16 bytes)
 	TLS       TLSConfig `yaml:"tls"`
-	Carrier   string    `yaml:"carrier"`    // v1: только websocket
-	PublicDir string    `yaml:"public_dir"` // статический сайт-маскировка (необязательно)
-	MTProto   string    `yaml:"mtproto"`    // имя mtproto-слушателя для релея
+	Carrier   string    `yaml:"carrier"`    // v1: websocket only
+	PublicDir string    `yaml:"public_dir"` // static disguise site (optional)
+	MTProto   string    `yaml:"mtproto"`    // name of the mtproto listener used for relaying
 }
 
-// OutputConfig — выходной плагин (внешний прокси).
+// OutputConfig is an output plugin (external proxy).
 type OutputConfig struct {
 	Name string `yaml:"name"`
 	Type string `yaml:"type"` // direct | bearer | kerberos | vless | amneziawg | hopper
 
-	// bearer/kerberos: адрес upstream-прокси host:port.
+	// bearer/kerberos: upstream proxy address host:port.
 	Upstream string `yaml:"upstream"`
 
-	// kerberos: путь к curl с поддержкой --proxy-negotiate.
+	// kerberos: path to curl with --proxy-negotiate support.
 	Curl           string        `yaml:"curl"`
-	ConnectTimeout time.Duration `yaml:"connect_timeout"` // дефолт 15s
+	ConnectTimeout time.Duration `yaml:"connect_timeout"` // default 15s
 
-	// bearer: источник токена (в порядке приоритета: command, env, file).
-	TokenCommand string `yaml:"token_command"` // shell-команда, вывод — токен
-	TokenEnv     string `yaml:"token_env"`     // имя переменной окружения
-	TokenFile    string `yaml:"token_file"`    // файл с токеном (первая строка)
+	// bearer: token source (in priority order: command, env, file).
+	TokenCommand string `yaml:"token_command"` // shell command whose output is the token
+	TokenEnv     string `yaml:"token_env"`     // environment variable name
+	TokenFile    string `yaml:"token_file"`    // file with the token (first line)
 
-	// vless: альтернативные адреса того же сервера (фейловер; напр. tailnet-IP
-	// при мёртвом прямом). Дозвон идёт по порядку: server → fallback'и, с
-	// прилипанием к последнему удачному адресу.
+	// vless: alternative addresses of the same server (failover; e.g. the tailnet IP
+	// when the direct address is down). Dialing goes in order: server → fallbacks,
+	// sticking to the last address that succeeded.
 	FallbackServers []string `yaml:"fallback_servers"`
 
-	// Введён ли плагин в эксплуатацию (nil/не задано = true). Выведенный:
-	// dial возвращает ошибку (слушатели отвечают 502), активные дорабатывают.
+	// Whether the plugin is in service (nil/unset = true). Decommissioned:
+	// dial returns an error (listeners respond 502); active connections finish their work.
 	Enabled *bool `yaml:"enabled"`
 
 	// vless (+ reality)
-	Server      string `yaml:"server"`      // host:port сервера
-	UUID        string `yaml:"uuid"`        // uuid или 16-байтовый id
-	ServerName  string `yaml:"server_name"` // SNI (один из serverNames сервера)
+	Server      string `yaml:"server"`      // server host:port
+	UUID        string `yaml:"uuid"`        // uuid or a 16-byte id
+	ServerName  string `yaml:"server_name"` // SNI (one of the server's serverNames)
 	PublicKey   string `yaml:"public_key"`  // reality public key (base64)
-	ShortID     string `yaml:"short_id"`    // reality short id (hex, до 8 байт)
-	Fingerprint string `yaml:"fingerprint"` // tls-отпечаток (chrome по умолчанию)
+	ShortID     string `yaml:"short_id"`    // reality short id (hex, up to 8 bytes)
+	Fingerprint string `yaml:"fingerprint"` // tls fingerprint (chrome by default)
 
-	// vless/reality: дробление ClientHello (обход ТСПУ). Нулевые значения =
-	// дефолты (256B/15ms) — совместимость со старыми конфигами.
+	// vless/reality: ClientHello splitting (evades TSPU, Russian DPI). Zero values =
+	// defaults (256B/15ms) — compatibility with older configs.
 	Fragment FragmentConfig `yaml:"fragment"`
 
-	// hopper: ротация транспортных фронтов (ППРЧ) — только для type: hopper.
+	// hopper: rotation of transport fronts (FHSS-style hopping) — only for type: hopper.
 	Hop HopConfig `yaml:"hop"`
 
-	// wss: клиент WSS-туннеля за CDN. Путь в URL = токен (≥32 символа):
-	// wss://t1.example.com:2096/<токен>
+	// wss: client of a WSS tunnel behind a CDN. The URL path is the token (≥32 chars):
+	// wss://t1.example.com:2096/<token>
 	WSSUrl string `yaml:"url"`
 
-	// amneziawg: путь к .conf (формат AmneziaWG) + параметры туннеля.
+	// amneziawg: path to the .conf (AmneziaWG format) + tunnel parameters.
 	Conf string   `yaml:"conf"`
-	DNS  []string `yaml:"dns"` // DNS-серверы внутри туннеля
-	MTU  int      `yaml:"mtu"` // дефолт 1200
+	DNS  []string `yaml:"dns"` // DNS servers inside the tunnel
+	MTU  int      `yaml:"mtu"` // default 1200
 }
 
-// FragmentConfig — параметры дробления ClientHello в reality-рукопожатии
-// (только vless, остальными плагинами игнорируется). Нормализация дефолтов —
-// в newVless, константы дефолтов — в reality.go.
+// FragmentConfig configures ClientHello splitting in the reality handshake
+// (vless only, ignored by the other plugins). Defaults are normalized in
+// newVless, the default constants live in reality.go.
 type FragmentConfig struct {
-	Size  int           `yaml:"size"`  // байт на кусок CH; 0 = дефолт (256)
-	Delay time.Duration `yaml:"delay"` // пауза между кусками; 0 = дефолт (15ms)
+	Size  int           `yaml:"size"`  // bytes per CH chunk; 0 = default (256)
+	Delay time.Duration `yaml:"delay"` // pause between chunks; 0 = default (15ms)
 }
 
-// FrontConfig — фронт хоппера: полноценный конфиг плагина + приоритетный
-// уровень. Уровень 0 = самый приоритетный (рабочая несущая, вращается
-// расписанием); большие значения = деградационные запасы (используются,
-// когда все фронты верхних уровней в ошибках).
+// FrontConfig is a hopper front: a full plugin config plus a priority
+// level. Level 0 is the most prioritized (the working carrier, rotated by
+// the schedule); higher values are degradation reserves (used when every
+// front on the upper levels is failing).
 type FrontConfig struct {
 	OutputConfig `yaml:",inline"`
 	Priority     int `yaml:"priority"`
 }
 
-// HopConfig — параметры ротации фронтов (только type: hopper). Фронты —
-// полноценные конфиги плагинов (vless/amneziawg/direct/wss), терминируются на
-// нашем сервере; расписание детерминировано секретом и не требует обмена.
+// HopConfig configures front rotation (type: hopper only). Fronts are full
+// plugin configs (vless/amneziawg/direct/wss) terminated on our server; the
+// schedule is deterministic from the secret and requires no exchange.
 type HopConfig struct {
-	Secret      string        `yaml:"secret"`       // ключ расписания (ППРЧ)
-	Slot        time.Duration `yaml:"slot"`         // период ротации; 0 = 10m
-	ProbeTarget string        `yaml:"probe_target"` // цель фоновой пробы; пусто = example.com:80
-	Fronts      []FrontConfig `yaml:"fronts"`       // фронты по порядку
+	Secret      string        `yaml:"secret"`       // schedule key (FHSS)
+	Slot        time.Duration `yaml:"slot"`         // rotation period; 0 = 10m
+	ProbeTarget string        `yaml:"probe_target"` // background probe target; empty = example.com:80
+	Fronts      []FrontConfig `yaml:"fronts"`       // fronts in order
 }
 
-// RuleConfig — правило селективной маршрутизации.
+// RuleConfig is a selective routing rule.
 type RuleConfig struct {
 	Name string `yaml:"name"`
-	// НОВАЯ форма: ссылка на именованную группу (секция groups:).
+	// NEW form: reference to a named group (the groups: section).
 	Group string `yaml:"group"`
-	// СТАРАЯ форма (совместимость): type + file = неявная группа с именем правила.
+	// OLD form (compatibility): type + file = an implicit group named after the rule.
 	Type   string `yaml:"type"` // domain | cidr
-	File   string `yaml:"file"` // список (одна запись в строке, # — комментарий)
+	File   string `yaml:"file"` // list (one entry per line, # starts a comment)
 	Output string `yaml:"output"`
-	// auto_fetch у СТАРОЙ формы (совместимость): источник telegram_cidr.
+	// auto_fetch for the OLD form (compatibility): source of telegram_cidr.
 	AutoFetch bool `yaml:"auto_fetch"`
 }
 
-// GroupConfig — именованная адресная группа: ДАННЫЕ (домены/CIDR) отдельно
-// от маршрутизации. Источник пополнения — свойство группы.
+// GroupConfig is a named address group: DATA (domains/CIDR) is kept separate
+// from routing. The refill source is a property of the group.
 type GroupConfig struct {
 	Name string `yaml:"name"`
 	Type string `yaml:"type"` // domain | cidr
-	File string `yaml:"file"` // состав группы (одна запись в строке, # — комментарий)
-	// auto_fetch (только cidr): источник telegram_cidr — сервис формирования
-	// списка: загрузка core CIDR на старте + ежедневное обновление.
+	File string `yaml:"file"` // group contents (one entry per line, # starts a comment)
+	// auto_fetch (cidr only): the telegram_cidr source — a list-building service:
+	// the core CIDR is downloaded at startup + refreshed daily.
 	AutoFetch bool `yaml:"auto_fetch"`
 }
 
-// RouterConfig — роутер селективной маршрутизации.
+// RouterConfig is the selective routing engine.
 type RouterConfig struct {
-	Default         string        `yaml:"default"`       // output для ненашедших правило
-	PollInterval    time.Duration `yaml:"poll_interval"` // опрос файлов правил (hot reload)
+	Default         string        `yaml:"default"`       // output for requests that match no rule
+	PollInterval    time.Duration `yaml:"poll_interval"` // rule file polling (hot reload)
 	TelegramCIDRURL string        `yaml:"telegram_cidr_url"`
 	Groups          []GroupConfig `yaml:"groups"`
 	Rules           []RuleConfig  `yaml:"rules"`
 }
 
-// Load читает и валидирует конфигурацию.
+// Load reads and validates the configuration.
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
@@ -208,12 +208,12 @@ func Load(path string) (*Config, error) {
 	return &c, nil
 }
 
-// minAdminTokenLen — минимальная длина токена админки, когда она доступна не только локально.
+// minAdminTokenLen is the minimum admin token length when the admin UI is reachable not only locally.
 const minAdminTokenLen = 16
 
-// IsLoopbackListen сообщает, что адрес listen принимает соединения только с
-// loopback: IP-литерал 127/8 или ::1, либо localhost. Пустой хост (":8080"),
-// 0.0.0.0, :: и любые другие имена — не loopback.
+// IsLoopbackListen reports whether the listen address accepts connections from
+// loopback only: an IP literal in 127/8 or ::1, or localhost. An empty host
+// (":8080"), 0.0.0.0, ::, and any other names are not loopback.
 func IsLoopbackListen(addr string) bool {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -226,8 +226,8 @@ func IsLoopbackListen(addr string) bool {
 	return err == nil && ip.IsLoopback()
 }
 
-// validateAdmin: админка умеет править списки маршрутизации и читать логи, поэтому
-// вне loopback без токена хаб отказывается стартовать (сервер с 0.0.0.0 — типичный случай).
+// validateAdmin: the admin UI can edit routing lists and read logs, so outside
+// loopback the hub refuses to start without a token (a 0.0.0.0 server is the typical case).
 func (c *Config) validateAdmin() error {
 	if c.Admin.Listen == "" || IsLoopbackListen(c.Admin.Listen) {
 		return nil
@@ -241,7 +241,7 @@ func (c *Config) validateAdmin() error {
 	return nil
 }
 
-// Validate проверяет согласованность секций.
+// Validate checks the sections for consistency.
 func (c *Config) Validate() error {
 	if c.Log.Rotation != nil && (c.Log.Rotation.MaxMB < 1 || c.Log.Rotation.Keep < 1) {
 		return fmt.Errorf("log.rotation: max_mb и keep должны быть ≥ 1")
@@ -411,11 +411,11 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("router.rules[%d]: нужен name", i)
 		}
 		switch {
-		case r.Group != "": // новая форма: группа + плагин
+		case r.Group != "": // new form: group + plugin
 			if _, ok := groupNames[r.Group]; !ok {
 				return fmt.Errorf("rule %q: группа %q не определена", r.Name, r.Group)
 			}
-		case r.File != "": // старая форма: type+file = неявная группа
+		case r.File != "": // old form: type+file = implicit group
 			if r.Type != "domain" && r.Type != "cidr" {
 				return fmt.Errorf("rule %q: тип %q не из domain|cidr", r.Name, r.Type)
 			}

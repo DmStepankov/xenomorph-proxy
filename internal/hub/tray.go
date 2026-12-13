@@ -1,7 +1,8 @@
-// tray — семафор в системной панели (NSStatusItem в шапке мака, трей у
-// часов в Windows, AppIndicator в Linux). Часть самого хаба: состояние
-// берётся из процесса, без опроса по HTTP. На headless-серверах (Linux
-// без графической сессии) семафор отключается автоматически.
+// tray — the semaphore in the system tray (NSStatusItem in the macOS menu
+// bar, a tray icon next to the clock in Windows, AppIndicator in Linux).
+// Part of the hub itself: the state is taken from the process, with no HTTP
+// polling. On headless servers (Linux without a graphical session) the
+// tray semaphore disables itself automatically.
 package hub
 
 import (
@@ -22,8 +23,8 @@ import (
 	"fyne.io/systray"
 )
 
-// RunTray поднимает семафор (блокирует поток до выхода). Вызывать на
-// главном потоке (macOS требует main thread для NSStatusItem).
+// RunTray brings up the tray semaphore (blocks the thread until exit).
+// Call on the main thread (macOS requires the main thread for NSStatusItem).
 func (h *Hub) RunTray(ctx context.Context, cancel context.CancelFunc) {
 	if !traySupported() {
 		h.root.Named("tray").Infof("графическая сессия не обнаружена — семафор в трее отключён")
@@ -48,8 +49,8 @@ func traySupported() bool {
 }
 
 func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
-	// в шапке — только огонёк (иконка), без текстового тайтла
-	systray.SetTitle("") // сброс возможного тайтла: ячейка айтема — только иконка
+	// menu bar shows only the light (icon), no text title
+	systray.SetTitle("") // reset a possible title: the item's cell is icon-only
 	systray.SetTooltip("xenomorph-proxy")
 	h.traySetIcon(h.trayIcon())
 
@@ -62,7 +63,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	mStatus.Disable()
 	systray.AddSeparator()
 
-	// тумблеры плагинов (создаются по конфигу старта; клик = вкл/выкл)
+	// plugin toggles (created from the startup config; click = on/off)
 	h.trayMux.Lock()
 	for name := range h.outputs {
 		it := systray.AddMenuItem("⚙ "+name, "тумблер плагина «"+name+"»")
@@ -144,7 +145,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	}()
 }
 
-// trayRefresh обновляет иконку и строку статуса (+ пометки плагинов).
+// trayRefresh updates the icon and the status line (+ plugin markers).
 func (h *Hub) trayRefresh(mStatus *systray.MenuItem) {
 	down := 0
 	for _, l := range h.listeners {
@@ -165,7 +166,7 @@ func (h *Hub) trayRefresh(mStatus *systray.MenuItem) {
 		h.traySetIcon(h.trayIconColor(color.RGBA{63, 185, 80, 255}))
 		systray.SetTooltip("xenomorph-proxy: все слушатели подняты")
 	}
-	// пометки плагинов тумблерами
+	// plugin markers via toggles
 	for name := range h.outputs {
 		state := "включен"
 		if !h.IsOutputEnabled(name) {
@@ -180,7 +181,7 @@ func (h *Hub) trayRefresh(mStatus *systray.MenuItem) {
 	}
 }
 
-// revealLogFile открывает каталог с логом в файловом менеджере.
+// revealLogFile opens the log directory in the file manager.
 func revealLogFile(path string) {
 	if path == "" {
 		return
@@ -195,8 +196,9 @@ func revealLogFile(path string) {
 	}
 }
 
-// adminUIURL — адрес админки для браузера на ЭТОЙ машине: бинд 0.0.0.0/::
-// не коннектится, локальному браузеру всегда подходит loopback.
+// adminUIURL — the admin UI address for a browser on THIS machine: a
+// 0.0.0.0/:: bind is not connectable; the loopback always works for the
+// local browser.
 func adminUIURL(listen, token string) string {
 	host, port, err := net.SplitHostPort(listen)
 	if err != nil {
@@ -209,9 +211,9 @@ func adminUIURL(listen, token string) string {
 	return fmt.Sprintf("http://%s/?token=%s", net.JoinHostPort(host, port), token)
 }
 
-// traySetIcon ставит иконку семафора. На Windows systray скармливает байты
-// LoadImageW (LR_LOADFROMFILE), а тот понимает только ICO — PNG оборачиваем
-// в ICO-контейнер (PNG-запись допустима на Vista+).
+// traySetIcon sets the semaphore icon. On Windows systray feeds the bytes to
+// LoadImageW (LR_LOADFROMFILE), which understands only ICO — so the PNG is
+// wrapped into an ICO container (PNG entries are supported since Vista+).
 func (h *Hub) traySetIcon(png []byte) {
 	if runtime.GOOS == "windows" {
 		png = pngAsICO(png)
@@ -219,27 +221,27 @@ func (h *Hub) traySetIcon(png []byte) {
 	systray.SetIcon(png)
 }
 
-// pngAsICO упаковывает один PNG в ICO-контейнер (ICONDIR + ICONDIRENTRY +
-// PNG-данные). Запись PNG в ICO официально поддержана начиная с Vista.
+// pngAsICO packs a single PNG into an ICO container (ICONDIR + ICONDIRENTRY +
+// PNG data). PNG entries in ICO are officially supported starting with Vista.
 func pngAsICO(png []byte) []byte {
 	var b bytes.Buffer
 	binary.Write(&b, binary.LittleEndian, uint16(0)) // reserved
 	binary.Write(&b, binary.LittleEndian, uint16(1)) // type: icon
 	binary.Write(&b, binary.LittleEndian, uint16(1)) // count
-	// ICONDIRENTRY: канвас 32×32 (0 означал бы 256)
+	// ICONDIRENTRY: 32×32 canvas (0 would mean 256)
 	b.WriteByte(32)                                   // width
 	b.WriteByte(32)                                   // height
-	b.WriteByte(0)                                    // палитра
+	b.WriteByte(0)                                    // palette
 	b.WriteByte(0)                                    // reserved
 	binary.Write(&b, binary.LittleEndian, uint16(1))  // planes
 	binary.Write(&b, binary.LittleEndian, uint16(32)) // bpp
 	binary.Write(&b, binary.LittleEndian, uint32(len(png)))
-	binary.Write(&b, binary.LittleEndian, uint32(22)) // смещение данных
+	binary.Write(&b, binary.LittleEndian, uint32(22)) // data offset
 	b.Write(png)
 	return b.Bytes()
 }
 
-// trayIconColor рисует круг-семафор 32×32 в PNG (без файлов-ассетов).
+// trayIconColor draws a 32×32 semaphore circle into a PNG (no asset files).
 func (h *Hub) trayIcon() []byte {
 	down := 0
 	for _, l := range h.listeners {
@@ -254,13 +256,13 @@ func (h *Hub) trayIcon() []byte {
 }
 
 func (h *Hub) trayIconColor(c color.RGBA) []byte {
-	// Круг занимает ВЕСЬ канвас (диаметр = сторона) — иначе прозрачные поля
-	// канваса становятся пустым местом в ячейке NSStatusItem. Канвас 32 =
-	// ретина 2x для ячейки 16pt, которую библиотека задаёт жёстко.
+	// The circle occupies the ENTIRE canvas (diameter = side) — otherwise the
+	// transparent margins become dead space in the NSStatusItem cell.
+	// Canvas 32 = 2x retina for the 16pt cell the library hardcodes.
 	const s = 32
 	img := image.NewRGBA(image.Rect(0, 0, s, s))
 	center := float64(s) / 2
-	radius := center - 0.5 // впритык, пол-пикселя на сглаживание краёв
+	radius := center - 0.5 // snug fit, half a pixel for edge antialiasing
 	for x := 0; x < s; x++ {
 		for y := 0; y < s; y++ {
 			dx, dy := float64(x)+0.5-center, float64(y)+0.5-center

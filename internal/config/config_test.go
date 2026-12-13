@@ -17,7 +17,7 @@ func TestIsLoopbackListen(t *testing.T) {
 		"[::]:31780":        false,
 		"192.168.1.5:31780": false,
 		"example.org:80":    false,
-		"127.0.0.1":         false, // нет порта — не валидный listen
+		"127.0.0.1":         false, // no port — not a valid listen
 		"":                  false,
 	}
 	for addr, want := range cases {

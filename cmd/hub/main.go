@@ -1,10 +1,10 @@
-// xenomorph-proxy: селективная маршрутизация через набор внешних прокси.
+// xenomorph-proxy: selective routing through a set of external proxies.
 //
-// Входные интерфейсы: HTTP-прокси, SOCKS5, MTProto (Telegram), Telegram WEB proxy.
-// Выходные плагины: direct, bearer (HTTP-прокси с Bearer), kerberos (SPNEGO),
+// Inbound listeners: HTTP proxy, SOCKS5, MTProto (Telegram), Telegram WEB proxy.
+// Output plugins: direct, bearer (HTTP proxy with Bearer), kerberos (SPNEGO),
 // vless (+reality), amneziawg.
 //
-// Сборка: go build -o hub ./cmd/hub
+// Build: go build -o hub ./cmd/hub
 package main
 
 import (
@@ -37,13 +37,13 @@ func main() {
 		fmt.Println("xenomorph-proxy", hub.Version())
 		return
 	case *genWebSec:
-		// секрет Telegram WEB proxy: plain hex 16 байт
+		// Telegram WEB proxy secret: plain hex, 16 bytes
 		key := make([]byte, 16)
 		_, _ = rand.Read(key)
 		fmt.Printf("%x\n", key)
 		return
 	case *genMTSec:
-		// ee-секрет MTProto (faketls); домен — первый позиционный аргумент
+		// MTProto ee-secret (faketls); the domain is the first positional argument
 		domain := "proxy.example.com"
 		if flag.Args() != nil && len(flag.Args()) > 0 {
 			domain = flag.Args()[0]
@@ -70,8 +70,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// Семафор в системной панели: на главном потоке (требование macOS),
-	// хаб — в горутине. На headless-серверах семафор отключается сам.
+	// Tray semaphore in the system panel: on the main thread (a macOS
+	// requirement), the hub runs in a goroutine. On headless servers the
+	// tray semaphore disables itself.
 	if h.TraySupported() {
 		runtime.LockOSThread()
 		hubErr := make(chan error, 1)

@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// newPageNonce — свежий CSP-nonce на КАЖДЫЙ ответ (128 бит из crypto/rand).
+// newPageNonce returns a fresh CSP nonce per response (128 bits from crypto/rand).
 func newPageNonce() string {
 	b := make([]byte, 16)
 	if _, err := rand.Read(b); err != nil {
@@ -15,22 +15,22 @@ func newPageNonce() string {
 	return base64.RawURLEncoding.EncodeToString(b)
 }
 
-// bridgePage — сгенерированная bridge-страница.
+// bridgePage is the generated bridge page.
 type bridgePage struct {
 	body []byte
 	csp  string
 }
 
-// renderBridgePage генерирует одноразовую страницу-носитель для Telegram-клиента.
-// Реализует протокол WEB proxy v1 (carrier: websocket):
-//   - boundary 1: нативный WebView (объект TelegramWebProxy, fragment #android=<nonce>,
-//     контрольное сообщение tproxy-android-init)
-//   - boundary 2: loopback-родитель (MessagePort, postMessage {t:'tproxy-init',v:1})
-//   - POST api/v1/session с bootstrap-токеном (тело = HELLO) -> WELCOME + session token
-//   - WSS api/v1/ws (subprotocol tproxy-v1.<token>), кадры OPEN/DATA/CLOSE/WINDOW/PONG
+// renderBridgePage generates the one-time carrier page for the Telegram client.
+// It implements the WEB proxy v1 protocol (carrier: websocket):
+//   - boundary 1: the native WebView (the TelegramWebProxy object, fragment #android=<nonce>,
+//     the tproxy-android-init handshake message)
+//   - boundary 2: the loopback parent (MessagePort, postMessage {t:'tproxy-init',v:1})
+//   - POST api/v1/session with the bootstrap token (body = HELLO) -> WELCOME + session token
+//   - WSS api/v1/ws (subprotocol tproxy-v1.<token>), frames OPEN/DATA/CLOSE/WINDOW/PONG
 //
-// Приложение шлёт уже MTProxy-трансформированные байты; страница трактовывает их
-// как непрозрачные партии кадров.
+// The app sends already-MTProxy-transformed bytes; the page treats them
+// as opaque frame batches.
 func renderBridgePage(host, bootstrapToken string) bridgePage {
 	pageNonce := newPageNonce()
 	csp := strings.Join([]string{

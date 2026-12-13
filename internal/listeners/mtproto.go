@@ -17,14 +17,14 @@ import (
 	"proxyhub/internal/router"
 )
 
-// netConn — алиас для builders.go.
+// netConn is an alias for builders.go.
 type netConn = net.Conn
 
-// mtprotoListener — MTProto proxy (Telegram) на библиотеке mtglib.
-// Каждое соединение к DC маршрутизируется через роутер: по IP-правилам
-// (telegram CIDR) трафик уходит на выбранный внешний прокси, по умолчанию —
-// напрямую (lesson: MTProto несовместим с vision-flow, поэтому для Telegram
-// настраивайте output без flow либо amneziawg).
+// mtprotoListener is an MTProto proxy (Telegram) built on mtglib.
+// Every connection to a DC is routed through the router: per IP rules
+// (telegram CIDR) traffic goes to the selected external proxy, by default —
+// directly (lesson: MTProto is incompatible with vision-flow, so for Telegram
+// configure an output without flow or use amneziawg).
 type mtprotoListener struct {
 	common
 	secret string
@@ -46,8 +46,8 @@ func newMTProto(cfg config.ListenerConfig, r *router.Router, root *logx.Root) (*
 		Secret:           secret,
 		Network:          net,
 		AntiReplayCache:  newAntiReplayCache(10 * time.Minute),
-		IPBlocklist:      nopBlocklist{},      // никого не блокируем
-		IPAllowlist:      allowAllBlocklist{}, // всех разрешаем
+		IPBlocklist:      nopBlocklist{},      // block no one
+		IPAllowlist:      allowAllBlocklist{}, // allow everyone
 		EventStream:      &eventStream{log: l.log},
 		Logger:           &mtgLogger{log: l.log},
 		Concurrency:      4096,
@@ -78,9 +78,9 @@ func (m *mtprotoListener) Run(ctx context.Context) error {
 	return m.proxy.Serve(ln)
 }
 
-// tgLink возвращает клиентскую ссылку tg://proxy для конфигурации приложения.
-// При бинде на все интерфейсы/loopback реклама нулей или 127.0.0.1 клиенту
-// бесполезна — подставляем адрес интерфейса с маршрутом наружу.
+// tgLink returns the client-facing tg://proxy link for app configuration.
+// When bound to all interfaces/loopback, advertising zeros or 127.0.0.1 is
+// useless to the client — substitute the address of the interface with an outbound route.
 func (m *mtprotoListener) tgLink(host string) string {
 	server := m.cfg.Listen
 	if host != "" {
@@ -97,8 +97,8 @@ func (m *mtprotoListener) tgLink(host string) string {
 	return fmt.Sprintf("tg://proxy?server=%s&port=%s&secret=%s", serverHost, port, m.secret)
 }
 
-// outboundIP — локальный адрес интерфейса с маршрутом наружу (UDP, пакет
-// не отправляется).
+// outboundIP returns the local address of the interface with an outbound route
+// (UDP — no packet is actually sent).
 func outboundIP() (string, bool) {
 	c, err := (&net.Dialer{Timeout: 2 * time.Second}).Dial("udp", "8.8.8.8:53")
 	if err != nil {
@@ -111,14 +111,14 @@ func outboundIP() (string, bool) {
 	return "", false
 }
 
-// --- routedNetwork: mtglib.Network поверх роутера ---
+// --- routedNetwork: mtglib.Network on top of the router ---
 
 type routedNetwork struct {
 	router *router.Router
 	log    *logx.Logger
 }
 
-// dialOut — соединение через роутер (цель — IP сервера Telegram).
+// dialOut connects through the router (the target is a Telegram server IP).
 func (n *routedNetwork) dialOut(ctx context.Context, network, address string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
@@ -129,8 +129,8 @@ func (n *routedNetwork) dialOut(ctx context.Context, network, address string) (n
 		return nil, fmt.Errorf("mtproto: ожидался IP, получен %q", host)
 	}
 	if ip.To4() == nil {
-		// AWG-туннели (conf пиров) — v4-only: v6-маршрута в netstack нет,
-		// v6-дозвон даёт таймауты/«no route» и съедает ретраи mtglib.
+		// AWG tunnels (peer confs) are v4-only: netstack has no v6 route,
+		// a v6 dial yields timeouts/"no route" and burns mtglib retries.
 		return nil, fmt.Errorf("mtproto: v6-цель %q недостижима (туннель v4-only), пропускаю", host)
 	}
 	out := n.router.Resolve("", ip)
@@ -170,7 +170,7 @@ func (n *routedNetwork) NativeDialer() *net.Dialer {
 	return &net.Dialer{Timeout: 10 * time.Second}
 }
 
-// wrapEssentials — half-close обёртка для коннектов без CloseRead/CloseWrite.
+// wrapEssentials is a half-close wrapper for connections lacking CloseRead/CloseWrite.
 type essentialsWrap struct {
 	net.Conn
 	cr func() error
@@ -193,7 +193,7 @@ func wrapEssentials(c net.Conn) essentials.Conn {
 	return w
 }
 
-// --- анти-replay кэш ---
+// --- anti-replay cache ---
 
 type antiReplayCache struct {
 	mu   sync.Mutex
@@ -230,7 +230,7 @@ func (c *antiReplayCache) SeenBefore(data []byte) bool {
 	return false
 }
 
-// --- заглушки списков IP ---
+// --- IP list stubs ---
 
 type nopBlocklist struct{}
 
@@ -244,7 +244,7 @@ func (allowAllBlocklist) Contains(net.IP) bool { return true }
 func (allowAllBlocklist) Run(time.Duration)    {}
 func (allowAllBlocklist) Shutdown()            {}
 
-// --- event stream → логи ---
+// --- event stream → logs ---
 
 type eventStream struct{ log *logx.Logger }
 

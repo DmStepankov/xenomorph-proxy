@@ -1,6 +1,6 @@
-// Тесты hopper с приоритетными уровнями фронтов: верхний уровень = рабочая
-// несущая (вращается расписанием), нижние = деградационные запасы; каскад
-// вниз/возврат наверх; disabled-фронты.
+// Tests for the hopper with prioritized front levels: the top level is the
+// working carrier (rotated by the schedule), the lower ones are degradation
+// fallbacks; cascading down / returning to the top; disabled fronts.
 package outputs
 
 import (
@@ -61,7 +61,7 @@ func setDial(h *hopperOutput, i int, calls *atomic.Uint64, fail *atomic.Bool) {
 	}
 }
 
-// Задача 3.1: оба фронта живы → всегда верхний уровень, нижний не трогается.
+// Task 3.1: both fronts alive → always the top level, the lower one untouched.
 func TestTopLevelPreferred(t *testing.T) {
 	var c0, c1 atomic.Uint64
 	var f0, f1 atomic.Bool
@@ -80,7 +80,7 @@ func TestTopLevelPreferred(t *testing.T) {
 			t.Fatalf("dial #%d: %v", i, err)
 		}
 		conn.Close()
-		now = now.Add(11 * time.Second) // следующий слот
+		now = now.Add(11 * time.Second) // next slot
 	}
 	if c1.Load() != 0 {
 		t.Errorf("нижний уровень выбирался %d раз при живом верхнем", c1.Load())
@@ -90,7 +90,7 @@ func TestTopLevelPreferred(t *testing.T) {
 	}
 }
 
-// Задача 3.2: тёмный верхний уровень → деградация на нижний; после пробы — возврат.
+// Task 3.2: a dark top level → degrade to the lower one; after the probe — return.
 func TestDegradeAndRecover(t *testing.T) {
 	var f0, f1 atomic.Bool
 	h := newTestHopper(t, "s", 10*time.Second,
@@ -102,17 +102,17 @@ func TestDegradeAndRecover(t *testing.T) {
 	setDial(h, 0, &atomic.Uint64{}, &f0)
 	setDial(h, 1, &atomic.Uint64{}, &f1)
 
-	// тёмная фаза: верхний уровень умирает
+	// dark phase: the top level dies
 	f0.Store(true)
 	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
 		t.Fatalf("деградация на нижний уровень: %v", err)
 	}
 
-	// фоновая проба подтвердила жизнь верхнего уровня
+	// the background probe confirmed the top level is alive
 	f0.Store(false)
 	h.probeFronts()
 
-	// новый слот → возврат наверх
+	// a new slot → return to the top
 	now = base.Add(11 * time.Second)
 	conn, err := h.DialContext(context.Background(), "tcp", "example.com:80")
 	if err != nil {
@@ -124,7 +124,7 @@ func TestDegradeAndRecover(t *testing.T) {
 	}
 }
 
-// Задача 3.3: каскад из трёх уровней вниз и обратно; disabled пропускается.
+// Task 3.3: a cascade of three levels down and back; disabled is skipped.
 func TestCascadeThreeLevels(t *testing.T) {
 	h := newTestHopper(t, "s", 10*time.Second,
 		frontP("192.0.2.10:443", "l0", 0),
@@ -138,7 +138,7 @@ func TestCascadeThreeLevels(t *testing.T) {
 	setDial(h, 1, &atomic.Uint64{}, &f1)
 	setDial(h, 2, &atomic.Uint64{}, &f2)
 
-	// умирают l0 и l1 → жив только l2
+	// l0 and l1 die → only l2 is alive
 	f0.Store(true)
 	f1.Store(true)
 	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
@@ -148,7 +148,7 @@ func TestCascadeThreeLevels(t *testing.T) {
 		t.Fatalf("активен фронт %d, ожидался 2 (последний живой уровень)", h.lastChoice)
 	}
 
-	// оживает l0 → возврат наверх через пробу
+	// l0 comes back alive → return to the top via the probe
 	f0.Store(false)
 	h.probeFronts()
 	now = now.Add(11 * time.Second)
@@ -159,8 +159,8 @@ func TestCascadeThreeLevels(t *testing.T) {
 		t.Fatalf("после возврата активен фронт %d, ожидался 0", h.lastChoice)
 	}
 
-	// disabled верхний → уровень пропускается сразу; подвинем время, чтобы
-	// метка ошибки уровня 1 (из каскада) остыла
+	// a disabled top level → the level is skipped right away; move the time
+	// forward so the level-1 error mark (from the cascade) cools down
 	h.fronts[0].enabled = false
 	now = now.Add(61 * time.Second)
 	h.fronts[1].out.(*vlessOutput).dialFn = func(ctx context.Context, server, addr string) (net.Conn, error) {

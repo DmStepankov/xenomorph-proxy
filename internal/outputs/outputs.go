@@ -1,4 +1,4 @@
-// Package outputs — фабрика выходных плагинов (внешних прокси).
+// Package outputs — the factory of the output plugins (external proxies).
 package outputs
 
 import (
@@ -12,7 +12,7 @@ import (
 	"proxyhub/internal/router"
 )
 
-// Build создаёт все выходные плагины из конфигурации.
+// Build creates all output plugins from the configuration.
 func Build(cfgs []config.OutputConfig, root *logx.Root) (map[string]router.Output, error) {
 	out := make(map[string]router.Output, len(cfgs))
 	for i := range cfgs {
@@ -25,7 +25,7 @@ func Build(cfgs []config.OutputConfig, root *logx.Root) (map[string]router.Outpu
 	return out, nil
 }
 
-// BuildOne создаёт один выходной плагин (hot-reload плагина, валидация конфига).
+// BuildOne creates a single output plugin (plugin hot-reload, config validation).
 func BuildOne(cfg config.OutputConfig, root *logx.Root) (router.Output, error) {
 	log := root.Named("out." + cfg.Name)
 	var o router.Output
@@ -60,9 +60,9 @@ func BuildOne(cfg config.OutputConfig, root *logx.Root) (router.Output, error) {
 	return e, nil
 }
 
-// EnabledOutput — состояние эксплуатации плагина (тумблер в рантайме):
-// выведенный плагин не принимает новые соединения (слушатели дают 502),
-// активные дорабатывают. Экспортирован: hub управляет тумблером.
+// EnabledOutput — the plugin's operational state (a runtime toggle):
+// a retired plugin does not accept new connections (listeners return 502),
+// active ones finish their work. Exported: the hub drives the toggle.
 type EnabledOutput struct {
 	router.Output
 	enabled atomic.Bool
@@ -78,7 +78,7 @@ func (e *EnabledOutput) DialContext(ctx context.Context, network, addr string) (
 	return e.Output.DialContext(ctx, network, addr)
 }
 
-// stats — общая статистика соединений для плагинов.
+// stats — shared connection statistics for the plugins.
 type stats struct {
 	dials  uint64
 	failed uint64

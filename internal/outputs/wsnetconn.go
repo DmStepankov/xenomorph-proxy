@@ -1,6 +1,6 @@
-// wsNetConn — адаптер gorilla-соединения под net.Conn (для релея):
-// Write = binary-сообщение, Read = чтение с учётом ping/pong и дедлайнов.
-// Каждые wssPingInterval шлёт ping; тишина дольше wssIdleTimeout = разрыв.
+// wsNetConn — an adapter of the gorilla connection to net.Conn (for relaying):
+// Write = a binary message, Read = reading with ping/pong and deadlines handled.
+// Every wssPingInterval it sends a ping; silence longer than wssIdleTimeout = disconnect.
 package outputs
 
 import (
@@ -19,11 +19,11 @@ type wsNetConn struct {
 	log      loggerish
 	name     string
 	done     chan struct{}
-	closeOne sync.Once // Close идемпотентен (relay + defer владельца)
-	rbuf     []byte    // остаток недочитанного WS-сообщения (Read обязан его сохранить)
+	closeOne sync.Once // Close is idempotent (relay + the owner's defer)
+	rbuf     []byte    // the remainder of an unread WS message (Read must preserve it)
 }
 
-// loggerish — минимальный интерфейс логгера (упрощает тесты).
+// loggerish — a minimal logger interface (simplifies tests).
 type loggerish interface {
 	Debugf(format string, args ...any)
 	Errorf(format string, args ...any)
@@ -52,12 +52,12 @@ func newWSNetConn(ws *websocket.Conn, log loggerish, name string) *wsNetConn {
 	return c
 }
 
-// errFrame — кадр-ошибка протокола: 0x00 + текст.
+// errFrame — a protocol error frame: 0x00 + text.
 func errFrame(text string) []byte {
 	return append([]byte{0x00}, []byte(fmt.Sprintf("%.300s", text))...)
 }
 
-// isErrFrame разбирает первый кадр: false = это не ошибка (обычные данные).
+// isErrFrame parses the first frame: false = not an error (regular data).
 func isErrFrame(msg []byte) (string, bool) {
 	if len(msg) > 0 && msg[0] == 0x00 {
 		return string(msg[1:]), true
@@ -67,10 +67,10 @@ func isErrFrame(msg []byte) (string, bool) {
 
 func (c *wsNetConn) Read(p []byte) (int, error) {
 	for {
-		// сначала докладываем остаток предыдущего сообщения: Read возвращает
-		// данные порциями, а NextReader при недочитанном сообщении ВЫБРАСЫВАЕТ
-		// его хвост — без буферизации рвутся TLS-потоки (баг 13.12: туннели
-		// устанавливались, данные умирали в середине)
+		// first, hand out the remainder of the previous message: Read returns
+		// data in portions, and NextReader with a partially unread message
+		// DISCARDS its tail — without buffering, TLS streams break (bug 13.12:
+		// tunnels were established, data died mid-stream)
 		if len(c.rbuf) > 0 {
 			n := copy(p, c.rbuf)
 			c.rbuf = c.rbuf[n:]
@@ -95,16 +95,16 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 		}
 		switch t {
 		case websocket.BinaryMessage, websocket.TextMessage:
-			// дочитываем СООБЩЕНИЕ целиком (лимит кадра — wssFrameLimit),
-			// иначе gorilla молча теряет остаток при следующем NextReader
+			// read the MESSAGE to the end (the frame limit is wssFrameLimit),
+			// otherwise gorilla silently loses the remainder on the next NextReader
 			data, rerr := io.ReadAll(io.LimitReader(r, wssFrameLimit))
 			if rerr != nil {
 				return 0, rerr
 			}
 			if len(data) == 0 {
-				continue // пустое сообщение — дальше
+				continue // empty message — move on
 			}
-			// первый кадр может быть кадром-ошибкой сервера
+			// the first frame may be a server error frame
 			if text, isErr := isErrFrame(data); isErr {
 				return 0, fmt.Errorf("wss %q: сервер: %s", c.name, text)
 			}
@@ -112,13 +112,13 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 			n := copy(p, c.rbuf)
 			c.rbuf = c.rbuf[n:]
 			return n, nil
-		default: // ping/pong/close — gorilla обработает служебные сам
+		default: // ping/pong/close — gorilla handles the control frames itself
 			continue
 		}
 	}
 }
 
-// isTimeout — сетевой таймаут (idle-утилизация туннеля).
+// isTimeout — a network timeout (idle teardown of the tunnel).
 func isTimeout(err error) bool {
 	var nerr net.Error
 	return errors.As(err, &nerr) && nerr.Timeout()
@@ -128,7 +128,7 @@ func (c *wsNetConn) Write(p []byte) (int, error) {
 	if err := c.ws.SetWriteDeadline(time.Now().Add(30 * time.Second)); err != nil {
 		return 0, err
 	}
-	// NextWriter/Close = одно WS-сообщение на Write
+	// NextWriter/Close = one WS message per Write
 	w, err := c.ws.NextWriter(websocket.BinaryMessage)
 	if err != nil {
 		return 0, err

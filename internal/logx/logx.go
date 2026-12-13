@@ -1,5 +1,5 @@
-// Package logx — централизованное логирование: stdout + опциональный файл +
-// кольцевой буфер для веб-интерфейса + потоковая рассылка подписчикам (SSE).
+// Package logx — centralized logging: stdout + optional file + ring buffer
+// for the web UI + streaming fan-out to subscribers (SSE).
 package logx
 
 import (
@@ -12,7 +12,7 @@ import (
 	"gopkg.in/natefinch/lumberjack.v2"
 )
 
-// Level — уровень важности сообщения.
+// Level — a message severity level.
 type Level int
 
 const (
@@ -35,7 +35,7 @@ func (l Level) String() string {
 	}
 }
 
-// Line — одна запись лога.
+// Line — a single log record.
 type Line struct {
 	Time      time.Time `json:"time"`
 	Level     Level     `json:"level"`
@@ -43,7 +43,8 @@ type Line struct {
 	Message   string    `json:"message"`
 }
 
-// Root — корневой логгер. Хранит уровень, кольцевой буфер, файл и подписчиков.
+// Root — the root logger. Holds the level, the ring buffer, the file and
+// the subscribers.
 type Root struct {
 	mu      sync.Mutex
 	level   Level
@@ -55,18 +56,18 @@ type Root struct {
 	clockFn func() time.Time
 }
 
-// Rotation — параметры ротации файлового лога.
+// Rotation — file log rotation parameters.
 type Rotation struct {
-	MaxMB int // размер ротации, МБ
-	Keep  int // число хранимых gzip-архивов
+	MaxMB int // rotation size, MB
+	Keep  int // number of gzip archives kept
 }
 
-// New создаёт корневой логгер. level — debug|info|warn|error,
-// filePath — опциональный файл (пустая строка — без файла).
-// Ротация: файл при достижении MaxMB архивируется (gzip), хранится не
-// более Keep архивов (дефолты 10МБ × 5); rotation может не передаваться.
-// ВНИМАНИЕ: `tail -f` лог-файла переживает ротацию? НЕТ — файл
-// переименовывается, tail надо переподключить.
+// New creates the root logger. level — debug|info|warn|error, filePath — an
+// optional file (empty string — no file). Rotation: once the file reaches
+// MaxMB it is archived (gzip), at most Keep archives are kept (defaults
+// 10MB × 5); rotation may be omitted.
+// NOTE: does `tail -f` survive rotation? NO — the file is renamed, tail must
+// be reattached.
 func New(level, filePath string, rotation ...Rotation) (*Root, error) {
 	maxMB, keep := 10, 5
 	if len(rotation) > 0 {
@@ -107,13 +108,13 @@ func parseLevel(s string) Level {
 	}
 }
 
-// Named возвращает логгер с именем компонента.
+// Named returns a logger with the component name set.
 func (r *Root) Named(component string) *Logger {
 	return &Logger{root: r, comp: component}
 }
 
-// Subscribe возвращает канал живого потока и функцию отписки.
-// Доставка неблокирующая: при переполнении канала сообщения пропускаются.
+// Subscribe returns a live-stream channel and an unsubscribe function.
+// Delivery is non-blocking: on channel overflow messages are dropped.
 func (r *Root) Subscribe() (<-chan Line, func()) {
 	ch := make(chan Line, 256)
 	r.mu.Lock()
@@ -126,7 +127,7 @@ func (r *Root) Subscribe() (<-chan Line, func()) {
 	}
 }
 
-// Snapshot возвращает последние n записей из кольцевого буфера (в хронологическом порядке).
+// Snapshot returns the last n records from the ring buffer (chronological).
 func (r *Root) Snapshot(n int) []Line {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -159,7 +160,7 @@ func (r *Root) write(l Level, comp, msg string) {
 	out := fmt.Sprintf("%s %s [%s] %s\n",
 		line.Time.Format("2006-01-02 15:04:05.000"), l.String(), comp, msg)
 
-	// stdout — ВНЕ блокировки: медленный пайп не должен задерживать логирующих
+	// stdout — OUTSIDE the lock: a slow pipe must not slow down loggers
 	fmt.Fprint(os.Stdout, out)
 
 	r.mu.Lock()
@@ -175,13 +176,13 @@ func (r *Root) write(l Level, comp, msg string) {
 	for ch := range r.subs {
 		select {
 		case ch <- line:
-		default: // медленный подписчик — пропускаем
+		default: // slow subscriber — skip
 		}
 	}
 	r.mu.Unlock()
 }
 
-// Close закрывает лог-файл.
+// Close closes the log file.
 func (r *Root) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -191,18 +192,26 @@ func (r *Root) Close() {
 	}
 }
 
-// Logger — именованный логгер компонента.
+// Logger — a named component logger.
 type Logger struct {
 	root *Root
 	comp string
 }
 
-// Named возвращает дочерний логгер (компонент.name).
+// Named returns a child logger (component.name).
 func (l *Logger) Named(name string) *Logger {
 	return &Logger{root: l.root, comp: l.comp + "." + name}
 }
 
-func (l *Logger) Debugf(format string, args ...any)  { l.root.write(LevelDebug, l.comp, fmt.Sprintf(format, args...)) }
-func (l *Logger) Infof(format string, args ...any)   { l.root.write(LevelInfo, l.comp, fmt.Sprintf(format, args...)) }
-func (l *Logger) Warnf(format string, args ...any)   { l.root.write(LevelWarn, l.comp, fmt.Sprintf(format, args...)) }
-func (l *Logger) Errorf(format string, args ...any)  { l.root.write(LevelError, l.comp, fmt.Sprintf(format, args...)) }
+func (l *Logger) Debugf(format string, args ...any) {
+	l.root.write(LevelDebug, l.comp, fmt.Sprintf(format, args...))
+}
+func (l *Logger) Infof(format string, args ...any) {
+	l.root.write(LevelInfo, l.comp, fmt.Sprintf(format, args...))
+}
+func (l *Logger) Warnf(format string, args ...any) {
+	l.root.write(LevelWarn, l.comp, fmt.Sprintf(format, args...))
+}
+func (l *Logger) Errorf(format string, args ...any) {
+	l.root.write(LevelError, l.comp, fmt.Sprintf(format, args...))
+}

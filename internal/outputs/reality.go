@@ -1,16 +1,16 @@
-// Reality-клиент: uTLS ClientHello с вживлённой аутентификацией.
-// Реализовано по формату REALITY (см. xtls/reality и Xray-core):
-//   - ephemeral X25519 -> shared с серверным публичным ключом -> authKey
+// Reality client: a uTLS ClientHello with authentication embedded in it.
+// Implemented per the REALITY format (see xtls/reality and Xray-core):
+//   - ephemeral X25519 -> shared with the server's public key -> authKey
 //   - authKey = HKDF-SHA256(shared, salt=client_random[:20], "REALITY", 32)
-//   - session_id[0:4] = версия клиента (для серверного minClientVer)
-//   - session_id[4:8] = unix-время
+//   - session_id[0:4] = client version (for the server's minClientVer)
+//   - session_id[4:8] = unix time
 //   - session_id[8:8+len(shortId)] = shortId
 //   - session_id[16:32] = AES-GCM(authKey).Seal(session_id[0:16],
 //     nonce=client_random[20:], aad=raw ClientHello)
-//   - серверный сертификат проверяется: ed25519-подпись == HMAC-SHA512(authKey, pubkey)
+//   - the server certificate is verified: ed25519 signature == HMAC-SHA512(authKey, pubkey)
 //
-// Отличие от Xray: при получении «настоящего» сертификата (MITM/редирект) не
-// переходим в режим краулера, а разрываем соединение с ошибкой.
+// Difference from Xray: on receiving a "genuine" certificate (MITM/redirect)
+// we do not fall back to crawler mode; we tear down the connection with an error.
 package outputs
 
 import (
@@ -34,12 +34,12 @@ import (
 	utls "github.com/refraction-networking/utls"
 )
 
-// realityClientVersion — версия, сообщаемая серверу в session_id[0:4].
-// Возвращает x.y.z покомпонентно. Сервер пользователя имеет minClientVer="1.0.0"
-// (задан явно — известная ловушка Xray 26.7.11+), 1.0.1 проходит проверку.
+// realityClientVersion — the version reported to the server in session_id[0:4],
+// as x.y.z components. The user's server has minClientVer="1.0.0"
+// (set explicitly — a known trap of Xray 26.7.11+); 1.0.1 passes the check.
 var realityClientVersion = [3]byte{1, 0, 1}
 
-// utlsFingerprint сопоставляет имя отпечатка конфига с ClientHelloID utls.
+// utlsFingerprint maps a config fingerprint name to a utls ClientHelloID.
 func utlsFingerprint(name string) utls.ClientHelloID {
 	switch name {
 	case "firefox":
@@ -61,27 +61,27 @@ func utlsFingerprint(name string) utls.ClientHelloID {
 	}
 }
 
-// realityConfig — параметры Reality-рукопожатия.
+// realityConfig — Reality handshake parameters.
 type realityConfig struct {
-	PublicKey   []byte // 32 байта, base64 из конфига
-	ShortID     []byte // до 8 байт, hex из конфига
+	PublicKey   []byte // 32 bytes, base64 from config
+	ShortID     []byte // up to 8 bytes, hex from config
 	ServerName  string
 	Fingerprint string
 
-	// Дробление ClientHello (нормализованные значения, всегда > 0):
+	// ClientHello fragmentation (normalized values, always > 0):
 	FragmentSize  int
 	FragmentDelay time.Duration
 }
 
-// Дефолты дробления CH — единая точка истины (совместимы с прежним
-// поведением, когда параметры были зашиты).
+// CH fragmentation defaults — the single source of truth (compatible with the
+// earlier behavior, when the parameters were hardcoded).
 const (
-	defaultFragmentSize  = 256                   // байт на кусок
-	defaultFragmentDelay = 15 * time.Millisecond // пауза между кусками
+	defaultFragmentSize  = 256                   // bytes per chunk
+	defaultFragmentDelay = 15 * time.Millisecond // pause between chunks
 )
 
-// normalizeFragmentSize/​Delay — значения конфига → нормализованные
-// (size ≤ 0 и delay < 0 = дефолт; отрицательный delay — ошибка конфига).
+// normalizeFragmentSize/Delay — config values → normalized ones
+// (size ≤ 0 and delay < 0 = default; a negative delay — a config error).
 func normalizeFragmentSize(size int) int {
 	if size <= 0 {
 		return defaultFragmentSize
@@ -99,7 +99,7 @@ func normalizeFragmentDelay(delay time.Duration) time.Duration {
 func parseRealityConfig(publicKeyB64, shortIDHex, serverName, fingerprint string) (*realityConfig, error) {
 	pub, err := base64.RawStdEncoding.DecodeString(publicKeyB64)
 	if err != nil {
-		// допускаем и стандартный паддинг
+		// also accept standard padding
 		pub, err = base64.StdEncoding.DecodeString(publicKeyB64)
 		if err != nil {
 			return nil, fmt.Errorf("public_key: неверный base64: %w", err)
@@ -135,21 +135,21 @@ func decodeHex(s string) ([]byte, error) {
 	return out, nil
 }
 
-// realityHandshake выполняет TLS 1.3 с REALITY-аутентификацией поверх rawConn.
-// Возвращает готовый к VLESS зашифрованный коннект.
+// realityHandshake performs TLS 1.3 with REALITY authentication over rawConn.
+// Returns an encrypted connection ready for VLESS.
 //
-// ClientHello дробится на куски (аналог policy fragment у xray-клиентов),
-// параметры — из конфига плагина (fragment.size/fragment.delay, дефолт 256B/15ms):
-// монолитный CH (safari/chrome-auto ~0.5–1.8КБ) на путях с ТСПУ и в узких
-// туннелях (tailnet MTU 1280) вызывает потерю IP-фрагментов и 10-секундные
-// ретрансмиссии; дробление лечит оба случая.
+// The ClientHello is sent in chunks (analogous to the xray clients' policy
+// fragment); the parameters come from the plugin config (fragment.size/fragment.delay,
+// defaults 256B/15ms): a monolithic CH (safari/chrome-auto ~0.5–1.8KB) on paths
+// with TSPU and in narrow tunnels (tailnet MTU 1280) causes IP-fragment loss and
+// 10-second retransmissions; fragmentation fixes both.
 func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) (*utls.UConn, error) {
 	var authKey []byte
 	verified := false
 
 	ucfg := &utls.Config{
 		ServerName:             rc.ServerName,
-		InsecureSkipVerify:     true, // проверка выполняется в VerifyPeerCertificate
+		InsecureSkipVerify:     true, // verification is done in VerifyPeerCertificate
 		SessionTicketsDisabled: true,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
@@ -168,8 +168,8 @@ func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) 
 					return nil
 				}
 			}
-			// настоящая цепочка => нас перенаправили на цель/вероятен MITM —
-			// проверяем стандартно, чтобы отдать внятную ошибку
+			// a genuine chain => we were redirected to the real target / MITM likely —
+			// verify normally to produce a clear error
 			return cert.VerifyHostname(rc.ServerName)
 		},
 	}
@@ -181,11 +181,11 @@ func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) 
 
 	hello := uconn.HandshakeState.Hello
 	hello.SessionId = make([]byte, 32)
-	copy(hello.Raw[39:], hello.SessionId) // фиксированное место Session ID в ClientHello
+	copy(hello.Raw[39:], hello.SessionId) // fixed Session ID position in the ClientHello
 	hello.SessionId[0] = realityClientVersion[0]
 	hello.SessionId[1] = realityClientVersion[1]
 	hello.SessionId[2] = realityClientVersion[2]
-	hello.SessionId[3] = 0 // зарезервировано
+	hello.SessionId[3] = 0 // reserved
 	binary.BigEndian.PutUint32(hello.SessionId[4:], uint32(time.Now().Unix()))
 	copy(hello.SessionId[8:], rc.ShortID)
 
@@ -229,11 +229,11 @@ func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) 
 	return uconn, nil
 }
 
-// fragmentFirstWrite режет ПЕРВУЮ запись (ClientHello) на куски ≤size;
-// последующие записи (Finished и релей) идут как есть. Это TCP-сегментация
-// одного TLS-записи, а не разбиение на записи — сервер видит тот же байтовый
-// поток, что и xray-клиент с policy fragment. size/delay приходят из конфига
-// плагина (секция fragment), дефолты 256B/15ms.
+// fragmentFirstWrite splits the FIRST record (the ClientHello) into chunks of ≤size;
+// subsequent records (Finished and the relay) go through as-is. This is TCP
+// segmentation of a single TLS record, not record splitting — the server sees
+// the same byte stream as an xray client with policy fragment. size/delay come
+// from the plugin config (the fragment section), defaults 256B/15ms.
 type fragmentFirstWrite struct {
 	net.Conn
 	size      int
@@ -258,7 +258,7 @@ func (c *fragmentFirstWrite) Write(p []byte) (int, error) {
 		if err != nil {
 			return n, err
 		}
-		// пауза между кусками — как у xray policy fragment (дефолт 15мс)
+		// pause between chunks — same as xray policy fragment (default 15ms)
 		if end < len(p) {
 			time.Sleep(c.delay)
 		}

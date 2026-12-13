@@ -33,7 +33,7 @@ func TestAdminAuth(t *testing.T) {
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
-		// loopback-источник (как за реверс-прокси на той же машине) не должен давать обход
+		// loopback source (as behind a reverse proxy on the same machine) must not grant a bypass
 		req.RemoteAddr = "127.0.0.1:50000"
 		tc.mutate(req)
 		rec := httptest.NewRecorder()

@@ -22,7 +22,7 @@ import (
 
 const testHost = "proxy.example.com"
 
-// Вектор из PROTOCOL.md.
+// Vector from PROTOCOL.md.
 func TestBridgeCapabilityVector(t *testing.T) {
 	secret, _ := hex.DecodeString("000102030405060708090a0b0c0d0e0f")
 	if got, want := bridgeCapability(secret, testHost), "MHLEY5PmW1GWqJkSrlmJpvJUiLhBH_QKy6yKg8a0JPk"; got != want {
@@ -69,7 +69,7 @@ func TestPageNonceFreshPerResponse(t *testing.T) {
 	}
 }
 
-// --- интеграционный стенд ---
+// --- integration rig ---
 
 type rig struct {
 	l   *tgwebListener
@@ -157,7 +157,7 @@ func send(t *testing.T, c *websocket.Conn, frames ...[]byte) {
 	}
 }
 
-// recv читает одно сообщение и разбирает кадры.
+// recv reads one message and parses the frames.
 func recv(t *testing.T, c *websocket.Conn) []sharedFrame {
 	t.Helper()
 	_ = c.SetReadDeadline(time.Now().Add(5 * time.Second))
@@ -182,7 +182,7 @@ func windowDelta(f sharedFrame) uint32 { return binary.BigEndian.Uint32(f.payloa
 func TestSessionFlow(t *testing.T) {
 	r := newRig(t, echoBackend)
 
-	// без/с неверным capability — публичный сайт, не мост
+	// without/with a wrong capability — the public site, not the bridge
 	resp, err := http.Get(r.srv.URL + "/?bridge=wrong")
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestSessionFlow(t *testing.T) {
 
 	boot := r.bootstrap(t)
 
-	// плохие HELLO не расходуют... но bootstrap одноразовый только на валидный обмен
+	// bad HELLOs must not consume it... but the bootstrap is one-time only for a valid exchange
 	for name, b := range map[string][]byte{
 		"не HELLO":     encodeFrame(frameOPEN, 1, nil),
 		"ненулевой id": encodeFrame(frameHELLO, 5, []byte{1}),
@@ -212,13 +212,13 @@ func TestSessionFlow(t *testing.T) {
 	if resp2.StatusCode != 200 || sess == "" || resp2.Header.Get("X-Carrier-Mode") != "websocket" {
 		t.Fatalf("session: %d %v", resp2.StatusCode, resp2.Header)
 	}
-	// bootstrap одноразовый
+	// the bootstrap is one-time
 	if resp, _ := r.session(t, boot, helloBody()); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("повторный bootstrap: код %d, ожидался 404", resp.StatusCode)
 	}
 
 	ws := r.dial(t, sess)
-	// второй носитель на ту же сессию запрещён (и первый её уже «съел» — токен жив)
+	// a second carrier for the same session is forbidden (and the first one has already "eaten" it — the token is alive)
 	u := "ws" + strings.TrimPrefix(r.srv.URL, "http") + "/api/v1/ws"
 	d := websocket.Dialer{Subprotocols: []string{"tproxy-v1." + sess}}
 	if _, resp, err := d.Dial(u, nil); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
@@ -233,7 +233,7 @@ func TestSessionFlow(t *testing.T) {
 			case f.typ == frameDATA && f.id == 1 && string(f.payload) == "ping":
 				gotData = true
 			case f.typ == frameWINDOW && f.id == 1 && windowDelta(f) == 4:
-				gotWindow = true // кредит возвращается ТОЛЬКО после записи в бэкенд
+				gotWindow = true // credit is returned ONLY after writing to the backend
 			}
 		}
 	}
@@ -267,11 +267,11 @@ func TestStreamIDReuseAndDuplicateOpen(t *testing.T) {
 	}
 	send(t, ws, encodeFrame(frameCLOSE, 3, nil))
 	time.Sleep(50 * time.Millisecond)
-	send(t, ws, encodeFrame(frameOPEN, 3, nil)) // id нельзя переиспользовать
+	send(t, ws, encodeFrame(frameOPEN, 3, nil)) // an id must not be reused
 	if fs := recv(t, ws); fs[0].typ != frameCLOSE || fs[0].id != 3 {
 		t.Fatalf("повторный id: ожидался CLOSE 3, получено %+v", fs)
 	}
-	// поздний DATA/WINDOW/CLOSE на закрытый поток — игнор, носитель жив
+	// late DATA/WINDOW/CLOSE on a closed stream — ignored, the carrier stays alive
 	send(t, ws, encodeFrame(frameDATA, 3, []byte("late")), encodeFrame(frameCLOSE, 3, nil))
 	send(t, ws, encodeFrame(frameOPEN, 4, nil), encodeFrame(frameDATA, 4, []byte("x")))
 	for {
@@ -311,10 +311,10 @@ func TestTextMessageClosesCarrier(t *testing.T) {
 	}
 }
 
-// Клиент слал больше окна — поток abort'ится, носитель остаётся.
+// The client sent more than the window — the stream aborts, the carrier survives.
 func TestClientCreditViolationAbortsStream(t *testing.T) {
 	block := make(chan struct{})
-	r := newRig(t, func(c net.Conn) { <-block; c.Close() }) // бэкенд не читает
+	r := newRig(t, func(c net.Conn) { <-block; c.Close() }) // the backend does not read
 	t.Cleanup(func() { close(block) })
 	ws := r.connect(t)
 
@@ -332,7 +332,7 @@ func TestClientCreditViolationAbortsStream(t *testing.T) {
 			break
 		}
 	}
-	// носитель жив: соседний поток работает
+	// the carrier is alive: a neighboring stream works
 	send(t, ws, encodeFrame(frameOPEN, 2, nil))
 	_ = ws.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	if _, _, err := ws.ReadMessage(); err != nil {
@@ -342,13 +342,13 @@ func TestClientCreditViolationAbortsStream(t *testing.T) {
 	}
 }
 
-// Relay → клиент: без WINDOW от клиента сервер отправляет не больше 4 MiB.
+// Relay → client: without a WINDOW from the client the server sends at most 4 MiB.
 func TestServerRespectsClientCredit(t *testing.T) {
 	var written atomic.Int64
 	r := newRig(t, func(c net.Conn) {
 		defer c.Close()
 		buf := make([]byte, 32<<10)
-		for i := 0; i < 8<<20/len(buf); i++ { // готов отдать 8 MiB
+		for i := 0; i < 8<<20/len(buf); i++ { // ready to hand out 8 MiB
 			if _, err := c.Write(buf); err != nil {
 				return
 			}
@@ -358,7 +358,7 @@ func TestServerRespectsClientCredit(t *testing.T) {
 	ws := r.connect(t)
 	send(t, ws, encodeFrame(frameOPEN, 1, nil))
 
-	// gorilla после таймаута чтения считает соединение сломанным — читаем из горутины
+	// gorilla treats the connection as broken after a read timeout — read from a goroutine
 	frames := make(chan sharedFrame, 1024)
 	go func() {
 		defer close(frames)
@@ -397,7 +397,7 @@ drain:
 		t.Fatalf("без WINDOW получено %d байт, ожидалось ровно %d", got, streamWindow)
 	}
 
-	// клиент выдаёт кредит — поток продолжается
+	// the client issues credit — the stream continues
 	var delta [4]byte
 	binary.BigEndian.PutUint32(delta[:], 1<<20)
 	send(t, ws, encodeFrame(frameWINDOW, 1, delta[:]))

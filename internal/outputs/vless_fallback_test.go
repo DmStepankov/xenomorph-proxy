@@ -1,4 +1,4 @@
-// Тесты фейловера адресов vless (server → fallback_servers, sticky).
+// Tests for vless address failover (server → fallback_servers, sticky).
 package outputs
 
 import (
@@ -32,8 +32,8 @@ func newTestVless(t *testing.T, server string, fallbacks []string) *vlessOutput 
 	return v
 }
 
-// dialRecorder — подмена dialServer: dead-адреса дают ошибку, живые — net.Pipe;
-// порядок вызовов пишется в слайс.
+// dialRecorder — a dialServer replacement: dead addresses return an error,
+// live ones a net.Pipe; the call order is written to a slice.
 type dialRecorder struct {
 	mu    sync.Mutex
 	calls []string
@@ -81,7 +81,7 @@ func TestFallbackDeadPrimary(t *testing.T) { // 3.1
 
 func TestStickyPreferredThenReset(t *testing.T) { // 3.2
 	v := newTestVless(t, "10.255.255.1:1", []string{"10.255.255.2:2"})
-	rec := &dialRecorder{dead: map[string]bool{"10.255.255.2:2": true}} // sticky-адрес умер
+	rec := &dialRecorder{dead: map[string]bool{"10.255.255.2:2": true}} // the sticky address died
 	v.dialFn = rec.fn
 	v.lastGood.Store("10.255.255.2:2")
 
@@ -118,9 +118,9 @@ func TestNoFallbacksUnchanged(t *testing.T) { // 3.3
 	}
 }
 
-func TestStickySkipsPrimary(t *testing.T) { // 2.2: живой sticky не платит таймаутом
+func TestStickySkipsPrimary(t *testing.T) { // 2.2: a live sticky does not pay the timeout
 	v := newTestVless(t, "10.255.255.1:1", []string{"10.255.255.2:2"})
-	rec := &dialRecorder{dead: map[string]bool{}} // всё живо
+	rec := &dialRecorder{dead: map[string]bool{}} // everything alive
 	v.dialFn = rec.fn
 	v.lastGood.Store("10.255.255.2:2")
 
@@ -138,7 +138,7 @@ func TestStickySkipsPrimary(t *testing.T) { // 2.2: живой sticky не пл�
 
 func TestProbePrimaryAlive(t *testing.T) { // 2.1
 	v := newTestVless(t, "10.255.255.1:1", []string{"10.255.255.2:2"})
-	rec := &dialRecorder{dead: map[string]bool{}} // первичный ожил
+	rec := &dialRecorder{dead: map[string]bool{}} // the primary came back alive
 	v.dialFn = rec.fn
 	v.lastGood.Store("10.255.255.2:2")
 
@@ -163,7 +163,7 @@ func TestProbePrimaryDead(t *testing.T) { // 2.2
 func TestParallelInstancesIsolation(t *testing.T) { // 3.4
 	v1 := newTestVless(t, "10.255.255.1:1", nil)
 	v2 := newTestVless(t, "10.255.255.2:2", nil)
-	r1 := &dialRecorder{dead: map[string]bool{}} // оба живы — тест изоляции
+	r1 := &dialRecorder{dead: map[string]bool{}} // both alive — an isolation test
 	r2 := &dialRecorder{dead: map[string]bool{}}
 	v1.dialFn = r1.fn
 	v2.dialFn = r2.fn
@@ -179,7 +179,7 @@ func TestParallelInstancesIsolation(t *testing.T) { // 3.4
 	}
 	defer c2.Close()
 
-	// изолированные счётчики/sticky
+	// isolated counters/sticky
 	if v1.Dials() != 1 || v2.Dials() != 1 {
 		t.Fatalf("dials: %d/%d (ожидается 1/1)", v1.Dials(), v2.Dials())
 	}

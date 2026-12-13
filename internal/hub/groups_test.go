@@ -1,5 +1,5 @@
-// Тесты change plugin-groups-runtime: неявные группы (совместимость),
-// тумблер плагина (идемпотентность), переназначение группы, 502 выведенного.
+// Tests for the plugin-groups-runtime change: implicit groups (compat),
+// the plugin toggle (idempotency), group retargeting, 502 for disabled ones.
 package hub
 
 import (
@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-// writeConf — вспомогатель: конфиг в temp-каталоге + файлы списков.
+// writeConf — helper: config in a temp directory + list files.
 func writeConf(t *testing.T, files map[string]string, yamlBody string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -27,7 +27,7 @@ func writeConf(t *testing.T, files map[string]string, yamlBody string) string {
 	return path
 }
 
-func TestImplicitGroupCompat(t *testing.T) { // 4.1: старая форма правила = неявная группа
+func TestImplicitGroupCompat(t *testing.T) { // 4.1: legacy rule form = implicit group
 	cfg := writeConf(t, map[string]string{
 		"sites.txt": "example.org\n# коммент\ngoogle.com\n",
 	}, `
@@ -56,7 +56,7 @@ router:
 	}
 }
 
-func TestExplicitGroupAndRetarget(t *testing.T) { // 2.3: группа + переназначение
+func TestExplicitGroupAndRetarget(t *testing.T) { // 2.3: group + retargeting
 	cfg := writeConf(t, map[string]string{
 		"tg.txt": "149.154.160.0/20\n",
 	}, `
@@ -91,14 +91,14 @@ router:
 	if rules[0].Output != "vps-main" {
 		t.Fatalf("переназначение не применилось: %s", rules[0].Output)
 	}
-	// состояние — в конфиг-файле
+	// state lives in the config file
 	data, _ := os.ReadFile(cfg)
 	if !strings.Contains(string(data), "output: vps-main") {
 		t.Fatal("config.yaml не сохранён")
 	}
 }
 
-func TestOutputToggle502(t *testing.T) { // 3.2 + идемпотентность
+func TestOutputToggle502(t *testing.T) { // 3.2 + idempotency
 	cfg := writeConf(t, map[string]string{"sites.txt": "example.org\n"}, `
 listeners:
   - name: http
@@ -119,7 +119,7 @@ router:
 	if err != nil {
 		t.Fatal(err)
 	}
-	// идемпотентный disable
+	// idempotent disable
 	if err := h.SetOutputEnabled("d", false); err != nil {
 		t.Fatal(err)
 	}
@@ -129,11 +129,11 @@ router:
 	if h.IsOutputEnabled("d") {
 		t.Fatal("должен быть выведен")
 	}
-	// dial выведенного = ошибка (слушатель ответит 502)
+	// dialing a disabled plugin = error (the listener will answer 502)
 	if _, err := h.outputs["d"].DialContext(nil, "tcp", "example.com:443"); err == nil {
 		t.Fatal("ожидался отказ выведенного плагина")
 	}
-	// ввод обратно
+	// re-enable
 	if err := h.SetOutputEnabled("d", true); err != nil {
 		t.Fatal(err)
 	}

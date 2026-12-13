@@ -10,7 +10,7 @@ import (
 	"proxyhub/internal/router"
 )
 
-// directOutput — прямое соединение (без внешнего прокси).
+// directOutput — a direct connection (no external proxy).
 type directOutput struct {
 	name      string
 	dialer    net.Dialer
@@ -48,5 +48,5 @@ func (d *directOutput) DialContext(ctx context.Context, network, addr string) (n
 	return conn, nil
 }
 
-// интерфейс router.Output
+// the router.Output interface
 var _ router.Output = (*directOutput)(nil)

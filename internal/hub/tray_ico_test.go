@@ -1,6 +1,6 @@
-// traySetIcon/pngAsICO: на Windows SetIcon отдает байты LoadImageW, который
-// понимает только ICO. Проверяем структуру контейнера (ICONDIR + ICONDIRENTRY
-// + PNG-данные), которую рисует в рантайме трей.
+// traySetIcon/pngAsICO: on Windows SetIcon hands the bytes to LoadImageW,
+// which understands only ICO. We verify the container structure (ICONDIR +
+// ICONDIRENTRY + PNG data) that the tray draws at runtime.
 package hub
 
 import (
@@ -41,7 +41,7 @@ func TestPngAsICO(t *testing.T) {
 	if off := binary.LittleEndian.Uint32(ico[18:22]); off != 22 {
 		t.Errorf("offset = %d, ожидался 22", off)
 	}
-	// PNG-подпись в записи данных
+	// PNG signature in the data entry
 	sig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 	for i, b := range sig {
 		if ico[22+i] != b {

@@ -1,5 +1,5 @@
-// Тесты wss-tunnel: адресный round-trip, сквозной релей клиент→сервер→цель,
-// отказ по токену, кадр-ошибка, лимит кадра, allow_private.
+// wss-tunnel tests: address round-trip, end-to-end relay client→server→target,
+// token rejection, error frame, frame limit, allow_private.
 package listeners
 
 import (
@@ -16,7 +16,7 @@ import (
 	"proxyhub/internal/router"
 )
 
-// stubOutput — цель-заглушка: DialContext отдаёт закреплённый conn.
+// stubOutput is a stub target: DialContext returns a pinned conn.
 type stubOutput struct {
 	name string
 	conn net.Conn
@@ -31,7 +31,7 @@ func (s *stubOutput) DialContext(_ context.Context, _, _ string) (net.Conn, erro
 	}
 	a, b := net.Pipe()
 	s.conn = a
-	go func() { // эхо-сервер: всё, что пришло, возвращаем
+	go func() { // echo server: everything received is sent back
 		buf := make([]byte, 4096)
 		for {
 			n, err := a.Read(buf)
@@ -89,7 +89,7 @@ func newTestClient(t *testing.T, addr string) router.Output {
 	return c
 }
 
-// Задача 4.1+4.2: адресный round-trip + сквозной релей (клиент → wstun → цель).
+// Tasks 4.1+4.2: address round-trip + end-to-end relay (client → wstun → target).
 func TestWSSRoundTrip(t *testing.T) {
 	stub := &stubOutput{name: "stub"}
 	w := newTestWSTun(t, stub, false)
@@ -117,7 +117,7 @@ func TestWSSRoundTrip(t *testing.T) {
 	}
 }
 
-// Задача 4.3: неверный токен → 403.
+// Task 4.3: a wrong token → 403.
 func TestWSSBadToken(t *testing.T) {
 	stub := &stubOutput{name: "stub"}
 	w := newTestWSTun(t, stub, false)
@@ -134,12 +134,12 @@ func TestWSSBadToken(t *testing.T) {
 	}
 }
 
-// Задача 4.3: недостижимая цель → кадр-ошибка доходит до клиента (на первом Read).
+// Task 4.3: an unreachable target → the error frame reaches the client (on the first Read).
 func TestWSSDialErrorFrame(t *testing.T) {
 	stub := &stubOutput{name: "stub", fail: true}
 	w := newTestWSTun(t, stub, false)
 	c := newTestClient(t, w.Addr())
-	conn, err := c.DialContext(context.Background(), "tcp", "203.0.113.1:1") // TEST-NET-3, не приватный
+	conn, err := c.DialContext(context.Background(), "tcp", "203.0.113.1:1") // TEST-NET-3, not private
 	if err != nil {
 		t.Fatalf("dial (ожидался возврат без ошибки): %v", err)
 	}
@@ -153,7 +153,7 @@ func TestWSSDialErrorFrame(t *testing.T) {
 	}
 }
 
-// Задача 4.4: allow_private=false блокирует приватные цели (кадр-ошибка на Read).
+// Task 4.4: allow_private=false blocks private targets (an error frame on Read).
 func TestWSSPrivateBlocked(t *testing.T) {
 	stub := &stubOutput{name: "stub"}
 	w := newTestWSTun(t, stub, false)
@@ -172,17 +172,17 @@ func TestWSSPrivateBlocked(t *testing.T) {
 	}
 }
 
-// Задача 4.4: кадр больше лимита рвёт соединение.
+// Task 4.4: a frame larger than the limit tears the connection down.
 func TestWSSFrameLimit(t *testing.T) {
 	stub := &stubOutput{name: "stub"}
-	w := newTestWSTun(t, stub, true) // приватные разрешим, чтобы добраться до лимита
+	w := newTestWSTun(t, stub, true) // allow private so we can reach the frame limit
 	c := newTestClient(t, w.Addr())
 	conn, err := c.DialContext(context.Background(), "tcp", "127.0.0.1:9999")
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
 	defer conn.Close()
-	big := make([]byte, 2<<20) // 2MiB > 1MiB лимита
+	big := make([]byte, 2<<20) // 2MiB > the 1MiB limit
 	_, werr := conn.Write(big)
 	buf := make([]byte, 128)
 	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
