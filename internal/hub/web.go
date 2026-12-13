@@ -124,8 +124,10 @@ async function refresh(){
     '<tr><td colspan="3">default</td><td><select onchange="setDefaultOutput(this.value)">'+
     st.outputs.map(o=>'<option '+(st.router.default===o.name?'selected':'')+'>'+o.name+'</option>').join('')+
     '</select></td></tr></table>';
-  const links=Object.entries(st.tg_links||{}).map(([k,v])=>k+': '+v).join('<br>')||'—';
+  const links=Object.entries(st.tg_links||{}).map(([k,v])=>
+   '<b>'+k+'</b>: <a href="'+v+'">'+v+'</a> <button class="copy" data-copy="'+v+'">⧉</button>').join('<br>')||'—';
   $('links').innerHTML=links+'<br><br>PAC: <a href="/pac?'+auth+'&host='+location.hostname+'&port=31781&type=http">/pac</a>';
+  document.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.copy); b.textContent='✓'; setTimeout(()=>b.textContent='⧉',1200);});
  }catch(e){ $('indicator').classList.remove('ok'); $('status').textContent='🔴 нет связи с админкой'; document.title='🔴 xenomorph-proxy'; }
 }
 
