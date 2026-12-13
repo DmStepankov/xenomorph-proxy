@@ -1,0 +1,190 @@
+// wss — клиентский плагин WSS-туннеля за CDN (уровень II транспорт-хоппера).
+// Клиент соединяется с доменом за Cloudflare (не с прямыми IP сервера!),
+// делает WebSocket-upgrade с токеном в пути, первым кадром шлёт адрес цели
+// (формат vless, см. encodeAddrVless) и дальше прозрачно релеит байты.
+// Для ТСПУ это TLS-сессия к IP'ам CDN — тёмная фаза прямых IP не видна.
+//
+// uTLS-отпечаток: upgrade-запись пишется вручную поверх uTLS-коннекта
+// (gorilla.Dialer не умеет кастомный TLS), кадрирование — gorilla.Dialer.
+package outputs
+
+import (
+	"context"
+	"crypto/tls"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"proxyhub/internal/config"
+	"proxyhub/internal/logx"
+	"proxyhub/internal/router"
+)
+
+const (
+	// wssPingInterval держит живым idle-timeout Cloudflare (~100с)
+	wssPingInterval = 25 * time.Second
+	// wssIdleTimeout — тишина противоположной стороны дольше этого = разрыв
+	wssIdleTimeout = 90 * time.Second
+	// wssFrameLimit — максимальный размер WS-кадра (защита памяти)
+	wssFrameLimit = 1 << 20
+	// wsGUID — магическая строка Sec-WebSocket-Accept (RFC 6455)
+	wsGUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+)
+
+type wssOutput struct {
+	name string
+	u    *url.URL // wss://хост[:порт]/<токен>
+	fp   string   // uTLS-отпечаток ("native" = обычный crypto/tls)
+	log  *logx.Logger
+
+	dialFn func(ctx context.Context, addr string) (net.Conn, error) // тест-хук: соединение для upgrade
+
+	dials     atomic.Uint64
+	failed    atomic.Uint64
+	lastError atomic.Value // string
+	lastErrAt atomic.Value // time.Time
+}
+
+// NewWSS — фабрика клиента (экспорт для тестов сквозной цепочки).
+func NewWSS(cfg config.OutputConfig, log *logx.Logger) (router.Output, error) {
+	if cfg.WSSUrl == "" {
+		return nil, fmt.Errorf("не задан url (wss://хост[:порт]/<токен>)")
+	}
+	u, err := url.Parse(cfg.WSSUrl)
+	if err != nil {
+		return nil, fmt.Errorf("url: %w", err)
+	}
+	if u.Scheme != "wss" && u.Scheme != "ws" {
+		return nil, fmt.Errorf("схема %q: нужна wss:// (ws — только для тестов)", u.Scheme)
+	}
+	if u.Host == "" {
+		return nil, fmt.Errorf("url без хоста")
+	}
+	if len(strings.TrimPrefix(u.Path, "/")) < 32 {
+		return nil, fmt.Errorf("токен в пути: минимум 32 символа")
+	}
+	if u.Port() == "" {
+		u.Host = u.Host + ":443"
+	}
+	w := &wssOutput{name: cfg.Name, u: u, fp: cfg.Fingerprint, log: log}
+	if u.Scheme == "ws" {
+		// тестовый режим: без TLS
+		w.dialFn = func(ctx context.Context, addr string) (net.Conn, error) {
+			return (&net.Dialer{Timeout: 15 * time.Second}).DialContext(ctx, "tcp", addr)
+		}
+	} else {
+		w.dialFn = w.dialTLS
+	}
+	return w, nil
+}
+
+// dialTLS — TLS-соединение к CDN-домену. Камуфляж = сам Cloudflare (клиент
+// ходит на IP CF под SNI домена), поэтому uTLS не нужен: обычный crypto/tls
+// с жёстким ALPN http/1.1 — WS-upgrade требует HTTP/1.1 (uTLS-фингерпринты
+// тянут ALPN h2 и ломают upgrade). IPv4 форсируется: v6-путь к CF через
+// ТСПУ ненадёжен (наблюдение 13.12: первая связь ок, следующие виснут).
+func (w *wssOutput) dialTLS(ctx context.Context, addr string) (net.Conn, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		host = addr
+	}
+	d := tls.Dialer{
+		Config:    &tls.Config{ServerName: host, NextProtos: []string{"http/1.1"}},
+		NetDialer: &net.Dialer{Timeout: 15 * time.Second},
+	}
+	return d.DialContext(ctx, "tcp4", addr)
+}
+
+func (w *wssOutput) Name() string { return w.name }
+func (w *wssOutput) Kind() string { return "wss" }
+
+func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, fmt.Errorf("wss: сеть %q не поддерживается", network)
+	}
+
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("wss: адрес %q: %w", addr, err)
+	}
+	port, err := parsePort(portStr)
+	if err != nil {
+		return nil, err
+	}
+
+	// dial делает gorilla через NetDialTLSContext (dialFn), отдельный pre-dial
+	// не нужен: раньше здесь открывалось и выбрасывалось лишнее TLS-соединение
+	// (двойной хендшейк + утечка сокета до GC)
+
+	d := websocket.Dialer{
+		// для wss gorilla считает, что TLS-handshake сделан в хуке
+		NetDialTLSContext: func(_ context.Context, _, _ string) (net.Conn, error) {
+			return w.dialFn(ctx, w.u.Host)
+		},
+		HandshakeTimeout: 20 * time.Second,
+	}
+	ws, resp, err := d.DialContext(ctx, w.u.String(), nil)
+	if err != nil {
+		w.failed.Add(1)
+		status := "-"
+		if resp != nil {
+			status = fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+		}
+		w.setErr(fmt.Sprintf("upgrade: %v (ответ: %s)", err, status))
+		return nil, fmt.Errorf("wss: upgrade %q: %v (ответ: %s)", w.u.Host, err, status)
+	}
+	ws.SetReadLimit(wssFrameLimit)
+
+	// адрес цели — первым кадром (формат vless)
+	enc, err := encodeAddrVless(host, port)
+	if err != nil {
+		ws.Close()
+		w.failed.Add(1)
+		return nil, err
+	}
+	if err := ws.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		ws.Close()
+		return nil, err
+	}
+	if err := ws.WriteMessage(websocket.BinaryMessage, enc); err != nil {
+		ws.Close()
+		w.failed.Add(1)
+		w.setErr("кадр адреса: " + err.Error())
+		return nil, fmt.Errorf("wss: кадр адреса: %w", err)
+	}
+
+	w.dials.Add(1)
+	return newWSNetConn(ws, w.log, w.name), nil
+}
+
+// wsUpgrade удалён: gorilla.Dialer сам выполняет handshake поверх коннекта
+// из NetDialTLSContext (доки gorilla: «Dial assumes the TLS handshake is
+// done there»).
+
+func (w *wssOutput) Healthy() bool {
+	return w.LastError() == "" || time.Since(w.lastErrTime()) > time.Minute
+}
+func (w *wssOutput) LastError() string {
+	if msg, ok := w.lastError.Load().(string); ok {
+		return msg
+	}
+	return ""
+}
+func (w *wssOutput) lastErrTime() time.Time {
+	if t, ok := w.lastErrAt.Load().(time.Time); ok {
+		return t
+	}
+	return time.Time{}
+}
+func (w *wssOutput) setErr(msg string) {
+	w.lastError.Store(msg)
+	w.lastErrAt.Store(time.Now())
+}
+func (w *wssOutput) Dials() uint64  { return w.dials.Load() }
+func (w *wssOutput) Failed() uint64 { return w.failed.Load() }

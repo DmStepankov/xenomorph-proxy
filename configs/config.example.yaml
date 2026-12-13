@@ -1,0 +1,157 @@
+# Пример конфигурации proxy hub.
+# Реальные адреса/ключи — в ЛОКАЛЬНОМ конфиге (config.yaml не коммитится).
+
+log:
+  level: info            # debug|info|warn|error
+  file: ""               # опционально: файл лога (кольцо и SSE есть всегда)
+  # Ротация файлового лога: при max_mb файл архивируется (gzip), хранится
+  # keep архивов (дефолты 10МБ × 5). tail -f переживает ротацию? нет.
+  # rotation:
+  #   max_mb: 10
+  #   keep: 5
+
+admin:
+  listen: 127.0.0.1:31780
+  # Токен ОБЯЗАТЕЛЕН (от 16 символов), если listen не loopback (0.0.0.0, LAN-IP):
+  # иначе хаб не стартует. Проверяется всегда, в т.ч. с 127.0.0.1 (за реверс-прокси).
+  # Передача: Authorization: Bearer <token> или ?token=<token> (для веб-страницы/SSE).
+  token: ""
+
+listeners:
+  # Локальный HTTP-прокси (браузер, CLI: http_proxy=...)
+  - name: http
+    type: http
+    listen: 127.0.0.1:31781
+    # allow_private: false  # разрешить цели в приватных сетях (только на доверенной машине!)
+
+  # Локальный SOCKS5 (браузер, Telegram Desktop, ALL_PROXY)
+  - name: socks
+    type: socks5
+    listen: 127.0.0.1:31782
+    # username: user
+    # password: pass
+
+  # MTProto-прокси для Telegram-клиентов (телефон/десктоп).
+  # Секрет: ./hub -gen-mtsecret <домен-маскировка>
+  - name: mtproto
+    type: mtproto
+    listen: 0.0.0.0:31783
+    secret: "ee4ddaaf24ae10bb9f06d10559afb567c570726f78792e6578616d706c652e636f6d"  # ПРИМЕР — замените!
+
+  # Telegram WEB proxy (Telegram Desktop 7.1+ / Android: тип прокси WEB).
+  # Нужен домен, смотрящий на сервер, и TLS (см. tls.mode).
+  # Секрет: ./hub -gen-websecret
+  - name: tgweb
+    type: tgweb
+    listen: 0.0.0.0:31880
+    hostname: proxy.example.com
+    web_secret: "0ba445e0bb858a8a5e4e3ea5b0f0c928"  # ПРИМЕР — замените!
+    mtproto: mtproto          # релей в mtproto-слушатель по имени
+    # tls:
+    #   mode: external        # TLS терминирует nginx/caddy снаружи (по умолчанию)
+    #   mode: acme            # встроенный Let's Encrypt (нужен :80)
+    #   mode: cert            # свои PEM: cert+key
+    #   cert: /etc/ssl/hub.pem
+    #   key: /etc/ssl/hub.key
+    #   cache_dir: ./.acme
+    #   http_port: ":80"
+    # public_dir: ./site      # сайт-маскировка (статика)
+
+outputs:
+  # Прямое соединение (без проксирования)
+  - name: direct
+    type: direct
+
+  # HTTP-прокси с Bearer-авторизацией (токен из внешнего источника).
+  # Токен НЕ хранится в конфиге: источник — команда/env/файл.
+  - name: corp-bearer
+    type: bearer
+    upstream: proxy.corp.example:3210
+    token_env: PROXY_BEARER_TOKEN
+    # token_command: "security find-generic-password -a MY-TOKEN -w"  # macOS Keychain
+    # token_command: "cmdkey /list ..."                               # Windows — свой вариант
+    # token_file: /etc/proxyhub/bearer-token
+
+  # HTTP-прокси с Kerberos SPNEGO (бывший proxy-negotiate).
+  # Требует действительный билет: kinit (или доменная сессия Windows).
+  - name: corp-kerberos
+    type: kerberos
+    upstream: kerberos-proxy.corp.example:1010
+    # curl: /usr/bin/curl
+    # connect_timeout: 15s
+
+  # VLESS + Reality — клиент к вашему серверу (например, xray на VPS).
+  # flow не реализован (специально: vision-flow несовместим с MTProto).
+  - name: vps-xray
+    type: vless
+    server: 203.0.113.1:443
+    uuid: 00000000-0000-0000-0000-000000000000
+    server_name: www.googletagmanager.com
+    public_key: "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX="   # base64, 32 байта
+    short_id: "0123456789abcdef"
+    fingerprint: chrome
+    # фейловер: альтернативные адреса того же сервера; попытки по 2с,
+    # прилипание к последнему удачному (напр. tailnet-IP при мёртвом прямом):
+    # fallback_servers: ["100.64.0.10:443"]
+    # Дробление ClientHello (обход ТСПУ; дефолты 256B/15ms — как раньше).
+    # Большие delay замедляют дозвон (каждый кусок ждёт свою паузу):
+    # fragment:
+    #   size: 256   # байт на кусок; экстремумы (<64, >1400) — с warning в логе
+    #   delay: 15ms # пауза между кусками
+
+  # AmneziaWG — userspace-туннель (БЕЗ системных tun-интерфейсов,
+  # совместимо с tailscale). conf — файл формата AmneziaWG (.conf из клиента).
+  - name: vps-awg
+    type: amneziawg
+    conf: awg0.conf            # шаблон: configs/awg0.example.conf
+    dns: ["8.8.8.8"]
+    mtu: 1200
+
+  # Hopper — ротация транспортных фронтов (ППРЧ): несущая выбирается
+  # детерминированным расписанием из секрета (HMAC от счётчика времени),
+  # ошибка активного фронта — немедленный сдвиг к следующему, фоновая проба
+  # раз в минуту возвращает ротацию, когда окно фронта открылось. Прилипание
+  # к удачному фронту действует внутри слота, не навсегда. Фронты — обычные
+  # конфиги плагинов (vless/amneziawg/direct), терминируются на том же сервере.
+  # - name: hop-main
+  #   type: hopper
+  #   hop:
+  #     secret: "смените-меня"   # ключ расписания
+  #     slot: 10m                # период ротации (минимум 10s)
+  #     probe_target: "example.com:80"
+  #     fronts:
+  #       - name: tailnet        # живой путь: tailnet-IP сервера
+  #         type: vless
+  #         server: 100.64.0.10:443
+  #         uuid: 00000000-0000-0000-0000-000000000000
+  #         server_name: www.googletagmanager.com
+  #         public_key: "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX="
+  #         short_id: "0123456789abcdef"
+  #         fingerprint: safari
+  #       - name: direct-ip      # экспериментальный: прямой IP + дробилка
+  #         type: vless
+  #         server: 203.0.113.1:443
+  #         uuid: 00000000-0000-0000-0000-000000000000
+  #         server_name: www.googletagmanager.com
+  #         public_key: "XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX="
+  #         short_id: "0123456789abcdef"
+  #         fingerprint: safari
+  #         fragment: { size: 128, delay: 20ms }
+
+router:
+  default: direct
+  poll_interval: 3s                      # опрос файлов правил (hot reload)
+  telegram_cidr_url: "https://core.telegram.org/resources/cidr.txt"
+  rules:
+    # Сайты из списка → выбранный внешний прокси (суффиксное совпадение)
+    - name: sites
+      type: domain
+      file: sites.txt
+      output: vps-xray
+    # Telegram по IP: клиенты ходят в DC по IP, доменные правила их не ловят.
+    # auto_fetch: список скачивается и обновляется ежедневно.
+    - name: telegram-ips
+      type: cidr
+      file: telegram-ips.txt
+      auto_fetch: true
+      output: vps-xray

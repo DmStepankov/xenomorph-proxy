@@ -1,0 +1,353 @@
+package outputs
+
+import (
+	"bufio"
+	"context"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"proxyhub/internal/config"
+	"proxyhub/internal/logx"
+	"proxyhub/internal/router"
+)
+
+// vlessOutput — выходной плагин VLESS (+ Reality). Соединение к серверу
+// выполняется напрямую, адрес цели (включая домен) передаётся серверу —
+// DNS резолвится на выходе, локальный DNS не участвует.
+//
+// ВАЖНО: реализован flow="" (без XTLS vision). Vision-детектор несовместим
+// с MTProto (Telegram висит) — этот же плагин безопасно использовать для
+// Telegram-трафика.
+type vlessOutput struct {
+	name      string
+	cfg       config.OutputConfig
+	rc        *realityConfig
+	log       *logx.Logger
+	lastError atomic.Value // string
+	lastErrAt atomic.Value // time.Time
+	lastGood  atomic.Value // string — адрес последней удачной попытки (sticky)
+	stats
+	dialFn    func(ctx context.Context, server, addr string) (net.Conn, error) // тестируемость
+	probeOnce sync.Once
+}
+
+func newVless(cfg config.OutputConfig, log *logx.Logger) (*vlessOutput, error) {
+	rc, err := parseRealityConfig(cfg.PublicKey, cfg.ShortID, cfg.ServerName, cfg.Fingerprint)
+	if err != nil {
+		return nil, err
+	}
+	rc.FragmentSize = normalizeFragmentSize(cfg.Fragment.Size)
+	rc.FragmentDelay = normalizeFragmentDelay(cfg.Fragment.Delay)
+	// Экстремальные значения не запрещены (ручные эксперименты оператора),
+	// но предупреждаем: <64 — бессмысленно мелко, >1400 — MTU-фрагментация.
+	if s := cfg.Fragment.Size; s != 0 && (s < 64 || s > 1400) {
+		log.Warnf("vless %q: fragment.size=%d — экстремальное значение (<64 — бессмысленно мелко, >1400 — MTU-фрагментация)", cfg.Name, s)
+	}
+	if len(cfg.UUID) != 16 {
+		// UUID-строка с дефисами — нормализуем до 16 байт сразу
+		uid, perr := parseUUID(cfg.UUID)
+		if perr != nil {
+			return nil, perr
+		}
+		cfg.UUID = string(uid)
+	}
+	vo := &vlessOutput{name: cfg.Name, cfg: cfg, rc: rc, log: log}
+	vo.dialFn = vo.dialServer
+	return vo, nil
+}
+
+func (v *vlessOutput) Name() string { return v.name }
+func (v *vlessOutput) Kind() string { return "vless" }
+func (v *vlessOutput) Healthy() bool {
+	return v.LastError() == "" || time.Since(v.lastErrTime()) > time.Minute
+}
+func (v *vlessOutput) LastError() string {
+	if msg, ok := v.lastError.Load().(string); ok {
+		return msg
+	}
+	return ""
+}
+func (v *vlessOutput) lastErrTime() time.Time {
+	if t, ok := v.lastErrAt.Load().(time.Time); ok {
+		return t
+	}
+	return time.Time{}
+}
+func (v *vlessOutput) Dials() uint64  { return atomic.LoadUint64(&v.dials) }
+func (v *vlessOutput) Failed() uint64 { return atomic.LoadUint64(&v.failed) }
+
+// dialAttemptTimeout — таймаут одной попытки дозвона (TCP + Reality + VLESS-
+// заголовок); мёртвый адрес не съедает бюджет dial'а.
+const dialAttemptTimeout = 2 * time.Second
+
+// probeInterval — период фоновой пробы первичного адреса.
+const probeInterval = time.Minute
+
+// startPrimaryProbe — планировщик проб первичного адреса (лениво при первом
+// dial'е). Цель пробы: вернуть первичный адрес в приоритет, когда открылось
+// ТСПУ-окно; проба не влияет на активные соединения.
+func (v *vlessOutput) startPrimaryProbe() {
+	v.probeOnce.Do(func() {
+		if len(v.cfg.FallbackServers) == 0 {
+			return
+		}
+		go func() {
+			tick := time.NewTicker(probeInterval)
+			defer tick.Stop()
+			for range tick.C {
+				v.probePrimary()
+			}
+		}()
+	})
+}
+
+// probePrimary — одна проба первичного адреса; только если sticky ≠ первичный.
+func (v *vlessOutput) probePrimary() {
+	primary := v.cfg.Server
+	g, _ := v.lastGood.Load().(string)
+	if g == "" || g == primary {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), dialAttemptTimeout)
+	defer cancel()
+	if _, err := v.dialFn(ctx, primary, primary); err == nil {
+		v.lastGood.Store(primary)
+	}
+}
+
+func (v *vlessOutput) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if network != "tcp" && network != "tcp4" && network != "tcp6" {
+		return nil, fmt.Errorf("vless: сеть %q не поддерживается", network)
+	}
+
+	addrs := v.addresses()
+	v.startPrimaryProbe()
+	var lastErr error
+	for i, server := range addrs {
+		started := time.Now()
+		conn, err := v.dialFn(ctx, server, addr)
+		if err != nil {
+			lastErr = err
+			if g, _ := v.lastGood.Load().(string); g == server {
+				v.lastGood.Store("") // sticky-адрес умер — сброс, перебор с начала
+			}
+			continue
+		}
+		atomic.AddUint64(&v.dials, 1)
+		v.lastGood.Store(server)
+		v.log.Debugf("CONNECT %s: %s (попытка %d/%d, %v)", addr, server, i+1, len(addrs), time.Since(started))
+		return conn, nil
+	}
+	atomic.AddUint64(&v.failed, 1)
+	v.setErr(fmt.Sprintf("все адреса недоступны: %v", lastErr))
+	return nil, fmt.Errorf("vless: %w", lastErr)
+}
+
+// addresses — порядок дозвона: sticky-адрес (последний удачный), затем
+// server и fallback_servers. Sticky отсутствует/упал — список как в конфиге.
+func (v *vlessOutput) addresses() []string {
+	addrs := append([]string{v.cfg.Server}, v.cfg.FallbackServers...)
+	if sticky, ok := v.lastGood.Load().(string); ok && sticky != "" && sticky != addrs[0] {
+		out := []string{sticky}
+		for _, a := range addrs {
+			if a != sticky {
+				out = append(out, a)
+			}
+		}
+		return out
+	}
+	return addrs
+}
+
+// dialServer — одна попытка: TCP + Reality + VLESS-заголовок. Ответ сервера
+// вычитывается лениво (после возврата коннекта), поэтому попытка = полный
+// хендшейк + запись заголовка, укладывается в dialAttemptTimeout.
+func (v *vlessOutput) dialServer(ctx context.Context, server, addr string) (net.Conn, error) {
+	d := net.Dialer{Timeout: dialAttemptTimeout}
+	raw, err := d.DialContext(ctx, "tcp", server)
+	if err != nil {
+		return nil, fmt.Errorf("dial %s: %w", server, err)
+	}
+	_ = raw.SetDeadline(time.Now().Add(dialAttemptTimeout))
+
+	tlsConn, err := realityHandshake(ctx, raw, v.rc)
+	if err != nil {
+		raw.Close()
+		return nil, err
+	}
+
+	conn, err := vlessRequest(tlsConn, v.cfg.UUID, addr)
+	if err != nil {
+		tlsConn.Close()
+		return nil, err
+	}
+	_ = raw.SetDeadline(time.Time{})
+	return conn, nil
+}
+
+func (v *vlessOutput) setErr(msg string) {
+	v.lastError.Store(msg)
+	v.lastErrAt.Store(time.Now())
+}
+
+// vlessRequest отправляет VLESS-запрос (версия 0, без addons, cmd=tcp) и
+// читает ответ сервера. Возвращает коннект, готовый к прозрачному relay.
+func vlessRequest(conn net.Conn, uuid, addr string) (net.Conn, error) {
+	uid := []byte(uuid)
+	if n := len(uid); n != 16 {
+		// на случай UUID-строки с дефисами
+		parsed, err := parseUUID(uuid)
+		if err != nil {
+			return nil, err
+		}
+		uid = parsed
+	}
+
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("vless: адрес %q: %w", addr, err)
+	}
+	port, err := parsePort(portStr)
+	if err != nil {
+		return nil, err
+	}
+
+	// frame: ver(0) | uuid(16) | addons_len(0) | cmd(tcp=1) | port(u16) | addr
+	buf := make([]byte, 0, 22+len(host)+1)
+	buf = append(buf, 0x00)
+	buf = append(buf, uid...)
+	buf = append(buf, 0x00) // длина addons
+	buf = append(buf, 0x01) // cmd = tcp
+	addrBytes, err := encodeAddrVless(host, port)
+	if err != nil {
+		return nil, err
+	}
+	buf = append(buf, addrBytes...)
+
+	if _, err := conn.Write(buf); err != nil {
+		return nil, fmt.Errorf("vless: write request: %w", err)
+	}
+
+	// VLESS-ответ сервера (ver+addons) НЕ читаем здесь: xray шлёт его только
+	// после первых данных клиента (релей цели), а те у слушателя появляются
+	// лишь после 200 CONNECT — ждать ответ до возврата коннекта = дедлок
+	// (сервер держит read-deadline ~10с и рвёт сессию). Ответ вычитывается
+	// лениво при первом Read (см. vlessConn).
+	return &vlessConn{Conn: conn, br: bufio.NewReader(conn), wantResp: true}, nil
+}
+
+// encodeAddrVless — адрес цели в формате vless: ATYP(1) + addr + порт(2 BE),
+// где ATYP: 1=IPv4, 2=домен, 3=IPv6. Используется vless-запросом и
+// wss-туннелем (первый кадр) — на стороне wstun зеркалится декодер.
+func encodeAddrVless(host string, port int) ([]byte, error) {
+	buf := make([]byte, 0, 1+len(host)+2)
+	buf = append(buf, byte(port>>8), byte(port))
+	switch {
+	case net.ParseIP(host) != nil && ip4or6(host) == 4:
+		buf = append(buf, 0x01) // IPv4
+		buf = append(buf, net.ParseIP(host).To4()...)
+	case net.ParseIP(host) != nil && ip4or6(host) == 6:
+		buf = append(buf, 0x03) // IPv6
+		buf = append(buf, net.ParseIP(host).To16()...)
+	default:
+		if len(host) > 255 {
+			return nil, fmt.Errorf("адрес %q: слишком длинный домен", host)
+		}
+		buf = append(buf, 0x02, byte(len(host))) // домен
+		buf = append(buf, host...)
+	}
+	return buf, nil
+}
+
+func parseUUID(s string) ([]byte, error) {
+	clean := ""
+	for _, c := range s {
+		if c != '-' {
+			clean += string(c)
+		}
+	}
+	if len(clean) != 32 {
+		return nil, fmt.Errorf("vless: uuid %q не является UUID", s)
+	}
+	out := make([]byte, 16)
+	if _, err := hex.Decode(out, []byte(clean)); err != nil {
+		return nil, fmt.Errorf("vless: uuid: %w", err)
+	}
+	return out, nil
+}
+
+func parsePort(s string) (int, error) {
+	port := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, fmt.Errorf("vless: порт %q", s)
+		}
+		port = port*10 + int(s[i]-'0')
+	}
+	if port <= 0 || port > 65535 {
+		return 0, fmt.Errorf("vless: порт %q вне диапазона", s)
+	}
+	return port, nil
+}
+
+func ip4or6(host string) int {
+	for _, c := range host {
+		if c == ':' {
+			return 6
+		}
+	}
+	return 4
+}
+
+func readFull(br *bufio.Reader, buf []byte) (int, error) {
+	n := 0
+	for n < len(buf) {
+		k, err := br.Read(buf[n:])
+		n += k
+		if err != nil {
+			return n, err
+		}
+	}
+	return n, nil
+}
+
+// vlessConn — коннект после VLESS-рукопожатия. Ответ сервера (ver+addons)
+// вычитывается из потока лениво при первом Read.
+type vlessConn struct {
+	net.Conn
+	br       *bufio.Reader
+	wantResp bool
+}
+
+func (c *vlessConn) readResp() error {
+	resp := make([]byte, 2)
+	if _, err := readFull(c.br, resp); err != nil {
+		return fmt.Errorf("vless: read response: %w", err)
+	}
+	if resp[0] != 0x00 {
+		return fmt.Errorf("vless: неожиданная версия ответа 0x%02x", resp[0])
+	}
+	if resp[1] > 0 {
+		addon := make([]byte, resp[1])
+		if _, err := readFull(c.br, addon); err != nil {
+			return fmt.Errorf("vless: read addons: %w", err)
+		}
+	}
+	return nil
+}
+
+func (c *vlessConn) Read(p []byte) (int, error) {
+	if c.wantResp {
+		if err := c.readResp(); err != nil {
+			return 0, err
+		}
+		c.wantResp = false
+	}
+	return c.br.Read(p)
+}
+
+var _ router.Output = (*vlessOutput)(nil)

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- launchd unit для macOS (фоновый запуск локального приложения'а).
+     Установка:
+       cp dist/xenomorph-proxy-darwin-arm64 ~/bin/xenomorph-proxy
+       mkdir -p ~/.xenomorph-proxy && cp configs/config.example.yaml ~/.xenomorph-proxy/config.yaml
+       cp deploy/com.xenomorph-proxy.plist ~/Library/LaunchAgents/
+       launchctl load ~/Library/LaunchAgents/com.xenomorph-proxy.plist
+     Статус: launchctl list | grep proxyhub ; логи: в админке или ~/.xenomorph-proxy/hub.log
+-->
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>com.xenomorph-proxy</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Users/YOUR_USER/bin/proxyhub</string>
+        <string>-c</string>
+        <string>/Users/YOUR_USER/.proxyhub/config.yaml</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>/Users/YOUR_USER/.proxyhub/hub.log</string>
+    <key>StandardErrorPath</key>
+    <string>/Users/YOUR_USER/.proxyhub/hub.log</string>
+</dict>
+</plist>

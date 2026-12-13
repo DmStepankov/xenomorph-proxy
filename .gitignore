@@ -1,0 +1,42 @@
+# Бинарники
+*.exe
+*.exe~
+dist/
+/hub
+/xenomorph-proxy
+/build/
+
+# Локальная конфигурация (содержит адреса/ключи — только example в git)
+config.yaml
+*.conf
+!configs/*.yaml
+!configs/*.example.conf
+
+# Логи
+*.log
+
+# Кэш ACME, временные файлы
+.acme/
+*.tmp
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# macOS
+.DS_Store
+
+# Go
+go.work
+go.work.sum
+
+# OpenCode sessions
+.opencode/
+.omo/
+opencode.session
+hub.stdout
+
+# Локальная операционная память (хосты/адреса/токены) — приватна
+AGENTS.local.md

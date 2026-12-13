@@ -1,0 +1,178 @@
+// Тесты hopper с приоритетными уровнями фронтов: верхний уровень = рабочая
+// несущая (вращается расписанием), нижние = деградационные запасы; каскад
+// вниз/возврат наверх; disabled-фронты.
+package outputs
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"proxyhub/internal/config"
+	"proxyhub/internal/logx"
+)
+
+func frontP(server, name string, prio int) config.FrontConfig {
+	return config.FrontConfig{
+		OutputConfig: config.OutputConfig{
+			Name: name, Type: "vless", Server: server,
+			UUID: "00000000-0000-0000-0000-000000000001", ServerName: "x",
+			PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=", ShortID: "ab",
+		},
+		Priority: prio,
+	}
+}
+
+func newTestHopper(t *testing.T, secret string, slot time.Duration, fronts ...config.FrontConfig) *hopperOutput {
+	t.Helper()
+	root, err := logx.New("error", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range fronts {
+		if fronts[i].Name == "" {
+			fronts[i].Name = fmt.Sprintf("front%d", i)
+		}
+	}
+	h, err := newHopper(config.OutputConfig{
+		Name: "hop", Type: "hopper",
+		Hop: config.HopConfig{Secret: secret, Slot: slot, Fronts: fronts},
+	}, root.Named("out.hop"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func setDial(h *hopperOutput, i int, calls *atomic.Uint64, fail *atomic.Bool) {
+	v := h.fronts[i].out.(*vlessOutput)
+	v.dialFn = func(ctx context.Context, server, addr string) (net.Conn, error) {
+		calls.Add(1)
+		if fail.Load() {
+			return nil, fmt.Errorf("dial %s: timed out", server)
+		}
+		c, _ := net.Pipe()
+		return c, nil
+	}
+}
+
+// Задача 3.1: оба фронта живы → всегда верхний уровень, нижний не трогается.
+func TestTopLevelPreferred(t *testing.T) {
+	var c0, c1 atomic.Uint64
+	var f0, f1 atomic.Bool
+	h := newTestHopper(t, "s", 10*time.Second,
+		frontP("192.0.2.10:443", "fast", 0),
+		frontP("192.0.2.11:443", "steady", 1))
+	setDial(h, 0, &c0, &f0)
+	setDial(h, 1, &c1, &f1)
+
+	now := time.Unix(1_700_000_000, 0)
+	h.nowFn = func() time.Time { return now }
+
+	for i := 0; i < 3; i++ {
+		conn, err := h.DialContext(context.Background(), "tcp", "example.com:80")
+		if err != nil {
+			t.Fatalf("dial #%d: %v", i, err)
+		}
+		conn.Close()
+		now = now.Add(11 * time.Second) // следующий слот
+	}
+	if c1.Load() != 0 {
+		t.Errorf("нижний уровень выбирался %d раз при живом верхнем", c1.Load())
+	}
+	if c0.Load() == 0 {
+		t.Fatal("верхний уровень не использовался")
+	}
+}
+
+// Задача 3.2: тёмный верхний уровень → деградация на нижний; после пробы — возврат.
+func TestDegradeAndRecover(t *testing.T) {
+	var f0, f1 atomic.Bool
+	h := newTestHopper(t, "s", 10*time.Second,
+		frontP("192.0.2.10:443", "fast", 0),
+		frontP("192.0.2.11:443", "steady", 1))
+	base := time.Unix(1_700_000_000, 0)
+	now := base
+	h.nowFn = func() time.Time { return now }
+	setDial(h, 0, &atomic.Uint64{}, &f0)
+	setDial(h, 1, &atomic.Uint64{}, &f1)
+
+	// тёмная фаза: верхний уровень умирает
+	f0.Store(true)
+	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
+		t.Fatalf("деградация на нижний уровень: %v", err)
+	}
+
+	// фоновая проба подтвердила жизнь верхнего уровня
+	f0.Store(false)
+	h.probeFronts()
+
+	// новый слот → возврат наверх
+	now = base.Add(11 * time.Second)
+	conn, err := h.DialContext(context.Background(), "tcp", "example.com:80")
+	if err != nil {
+		t.Fatalf("возврат наверх: %v", err)
+	}
+	conn.Close()
+	if h.lastChoice != 0 {
+		t.Fatalf("после возврата активен фронт %d, ожидался 0 (верхний уровень)", h.lastChoice)
+	}
+}
+
+// Задача 3.3: каскад из трёх уровней вниз и обратно; disabled пропускается.
+func TestCascadeThreeLevels(t *testing.T) {
+	h := newTestHopper(t, "s", 10*time.Second,
+		frontP("192.0.2.10:443", "l0", 0),
+		frontP("192.0.2.11:443", "l1", 1),
+		frontP("192.0.2.12:443", "l2", 2))
+	base := time.Unix(1_700_000_000, 0)
+	now := base
+	h.nowFn = func() time.Time { return now }
+	var f0, f1, f2 atomic.Bool
+	setDial(h, 0, &atomic.Uint64{}, &f0)
+	setDial(h, 1, &atomic.Uint64{}, &f1)
+	setDial(h, 2, &atomic.Uint64{}, &f2)
+
+	// умирают l0 и l1 → жив только l2
+	f0.Store(true)
+	f1.Store(true)
+	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
+		t.Fatalf("каскад до l2: %v", err)
+	}
+	if h.lastChoice != 2 {
+		t.Fatalf("активен фронт %d, ожидался 2 (последний живой уровень)", h.lastChoice)
+	}
+
+	// оживает l0 → возврат наверх через пробу
+	f0.Store(false)
+	h.probeFronts()
+	now = now.Add(11 * time.Second)
+	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
+		t.Fatalf("возврат на верхний: %v", err)
+	}
+	if h.lastChoice != 0 {
+		t.Fatalf("после возврата активен фронт %d, ожидался 0", h.lastChoice)
+	}
+
+	// disabled верхний → уровень пропускается сразу; подвинем время, чтобы
+	// метка ошибки уровня 1 (из каскада) остыла
+	h.fronts[0].enabled = false
+	now = now.Add(61 * time.Second)
+	h.fronts[1].out.(*vlessOutput).dialFn = func(ctx context.Context, server, addr string) (net.Conn, error) {
+		c, _ := net.Pipe()
+		return c, nil
+	}
+	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
+		t.Fatalf("dial после disabled: %v", err)
+	}
+	if h.lastChoice != 1 {
+		t.Fatalf("активен фронт %d, ожидался 1 (уровень 0 выведен)", h.lastChoice)
+	}
+	_ = io.Discard
+	_ = strings.TrimSpace
+}

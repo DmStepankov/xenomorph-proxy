@@ -1,0 +1,261 @@
+package listeners
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/9seconds/mtg/v2/essentials"
+	"github.com/9seconds/mtg/v2/mtglib"
+
+	"proxyhub/internal/config"
+	"proxyhub/internal/logx"
+	"proxyhub/internal/router"
+)
+
+// netConn — алиас для builders.go.
+type netConn = net.Conn
+
+// mtprotoListener — MTProto proxy (Telegram) на библиотеке mtglib.
+// Каждое соединение к DC маршрутизируется через роутер: по IP-правилам
+// (telegram CIDR) трафик уходит на выбранный внешний прокси, по умолчанию —
+// напрямую (lesson: MTProto несовместим с vision-flow, поэтому для Telegram
+// настраивайте output без flow либо amneziawg).
+type mtprotoListener struct {
+	common
+	secret string
+	proxy  *mtglib.Proxy
+}
+
+func newMTProto(cfg config.ListenerConfig, r *router.Router, root *logx.Root) (*mtprotoListener, error) {
+	secret, err := mtglib.ParseSecret(cfg.Secret)
+	if err != nil {
+		return nil, fmt.Errorf("mtproto secret: %w", err)
+	}
+	l := &mtprotoListener{
+		common: common{cfg: cfg, router: r, log: root.Named("mtproto." + cfg.Name)},
+		secret: cfg.Secret,
+	}
+
+	net := &routedNetwork{router: r, log: l.log}
+	l.proxy, err = mtglib.NewProxy(mtglib.ProxyOpts{
+		Secret:           secret,
+		Network:          net,
+		AntiReplayCache:  newAntiReplayCache(10 * time.Minute),
+		IPBlocklist:      nopBlocklist{},      // никого не блокируем
+		IPAllowlist:      allowAllBlocklist{}, // всех разрешаем
+		EventStream:      &eventStream{log: l.log},
+		Logger:           &mtgLogger{log: l.log},
+		Concurrency:      4096,
+		PreferIP:         "prefer-ipv4",
+		HandshakeTimeout: 10 * time.Second,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+func (m *mtprotoListener) Kind() string { return "mtproto" }
+
+func (m *mtprotoListener) Run(ctx context.Context) error {
+	ln, err := net.Listen("tcp", m.cfg.Listen)
+	if err != nil {
+		return err
+	}
+	m.log.Infof("MTProto слушает %s", m.cfg.Listen)
+	m.up.Store(true)
+	defer m.up.Store(false)
+	go func() {
+		<-ctx.Done()
+		m.proxy.Shutdown()
+		_ = ln.Close()
+	}()
+	return m.proxy.Serve(ln)
+}
+
+// tgLink возвращает клиентскую ссылку tg://proxy для конфигурации приложения.
+func (m *mtprotoListener) tgLink(host string) string {
+	server := m.cfg.Listen
+	if host != "" {
+		server = host
+	}
+	return fmt.Sprintf("tg://proxy?server=%s&port=%s&secret=%s",
+		strings.Split(server, ":")[0], strings.Split(server, ":")[1], m.secret)
+}
+
+// --- routedNetwork: mtglib.Network поверх роутера ---
+
+type routedNetwork struct {
+	router *router.Router
+	log    *logx.Logger
+}
+
+// dialOut — соединение через роутер (цель — IP сервера Telegram).
+func (n *routedNetwork) dialOut(ctx context.Context, network, address string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(address)
+	if err != nil {
+		return nil, err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return nil, fmt.Errorf("mtproto: ожидался IP, получен %q", host)
+	}
+	if ip.To4() == nil {
+		// AWG-туннели (conf пиров) — v4-only: v6-маршрута в netstack нет,
+		// v6-дозвон даёт таймауты/«no route» и съедает ретраи mtglib.
+		return nil, fmt.Errorf("mtproto: v6-цель %q недостижима (туннель v4-only), пропускаю", host)
+	}
+	out := n.router.Resolve("", ip)
+	return out.DialContext(ctx, network, net.JoinHostPort(host, port))
+}
+
+func (n *routedNetwork) Dial(network, address string) (essentials.Conn, error) {
+	return n.DialContext(context.Background(), network, address)
+}
+
+func (n *routedNetwork) DialContext(ctx context.Context, network, address string) (essentials.Conn, error) {
+	conn, err := n.dialOut(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	return wrapEssentials(conn), nil
+}
+
+func (n *routedNetwork) MakeHTTPClient(dial func(ctx context.Context, network, address string) (essentials.Conn, error)) *http.Client {
+	dialFn := func(ctx context.Context, network, address string) (net.Conn, error) {
+		if dial != nil {
+			return n.dialOut(ctx, network, address)
+		}
+		return n.dialOut(ctx, network, address)
+	}
+	return &http.Client{
+		Transport: &http.Transport{
+			DialContext:           dialFn,
+			TLSHandshakeTimeout:   10 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+		},
+		Timeout: 30 * time.Second,
+	}
+}
+
+func (n *routedNetwork) NativeDialer() *net.Dialer {
+	return &net.Dialer{Timeout: 10 * time.Second}
+}
+
+// wrapEssentials — half-close обёртка для коннектов без CloseRead/CloseWrite.
+type essentialsWrap struct {
+	net.Conn
+	cr func() error
+	cw func() error
+}
+
+func (w *essentialsWrap) CloseRead() error  { return w.cr() }
+func (w *essentialsWrap) CloseWrite() error { return w.cw() }
+
+func wrapEssentials(c net.Conn) essentials.Conn {
+	type cr interface{ CloseRead() error }
+	type cw interface{ CloseWrite() error }
+	w := &essentialsWrap{Conn: c, cr: func() error { return nil }, cw: func() error { return nil }}
+	if t, ok := c.(cr); ok {
+		w.cr = t.CloseRead
+	}
+	if t, ok := c.(cw); ok {
+		w.cw = t.CloseWrite
+	}
+	return w
+}
+
+// --- анти-replay кэш ---
+
+type antiReplayCache struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+	ttl  time.Duration
+}
+
+func newAntiReplayCache(ttl time.Duration) *antiReplayCache {
+	c := &antiReplayCache{seen: make(map[string]time.Time), ttl: ttl}
+	go c.gc()
+	return c
+}
+
+func (c *antiReplayCache) gc() {
+	for range time.Tick(time.Minute) {
+		c.mu.Lock()
+		for k, t := range c.seen {
+			if time.Since(t) > c.ttl {
+				delete(c.seen, k)
+			}
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (c *antiReplayCache) SeenBefore(data []byte) bool {
+	key := string(data)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.seen[key]; ok {
+		return true
+	}
+	c.seen[key] = time.Now()
+	return false
+}
+
+// --- заглушки списков IP ---
+
+type nopBlocklist struct{}
+
+func (nopBlocklist) Contains(net.IP) bool { return false }
+func (nopBlocklist) Run(time.Duration)    {}
+func (nopBlocklist) Shutdown()            {}
+
+type allowAllBlocklist struct{}
+
+func (allowAllBlocklist) Contains(net.IP) bool { return true }
+func (allowAllBlocklist) Run(time.Duration)    {}
+func (allowAllBlocklist) Shutdown()            {}
+
+// --- event stream → логи ---
+
+type eventStream struct{ log *logx.Logger }
+
+func (e *eventStream) Send(_ context.Context, ev mtglib.Event) {
+	switch t := ev.(type) {
+	case mtglib.EventStart:
+		e.log.Debugf("поток %s: клиент %s", t.StreamID(), t.RemoteIP)
+	case mtglib.EventConnectedToDC:
+		e.log.Debugf("поток %s: подключен к DC%d (%s)", t.StreamID(), t.DC, t.RemoteIP)
+	case mtglib.EventTraffic:
+		e.log.Debugf("поток %s: %d байт", t.StreamID(), t.Traffic)
+	case mtglib.EventFinish:
+		e.log.Debugf("поток %s: завершён", t.StreamID())
+	case mtglib.EventReplayAttack:
+		e.log.Warnf("поток %s: replay-атака", t.StreamID())
+	case mtglib.EventConcurrencyLimited:
+		e.log.Warnf("поток %s: достигнут лимит соединений", t.StreamID())
+	case mtglib.EventIPBlocklisted:
+		e.log.Warnf("поток %s: IP в blocklist", t.StreamID())
+	}
+}
+
+// --- mtglib.Logger → logx ---
+
+type mtgLogger struct{ log *logx.Logger }
+
+func (m *mtgLogger) Named(name string) mtglib.Logger       { return &mtgLogger{log: m.log.Named(name)} }
+func (m *mtgLogger) BindInt(string, int) mtglib.Logger     { return m }
+func (m *mtgLogger) BindStr(string, string) mtglib.Logger  { return m }
+func (m *mtgLogger) BindJSON(string, string) mtglib.Logger { return m }
+func (m *mtgLogger) Printf(format string, args ...any)     { m.log.Infof(format, args...) }
+func (m *mtgLogger) Info(msg string)                       { m.log.Infof("%s", msg) }
+func (m *mtgLogger) InfoError(msg string, err error)       { m.log.Infof("%s: %v", msg, err) }
+func (m *mtgLogger) Warning(msg string)                    { m.log.Warnf("%s", msg) }
+func (m *mtgLogger) WarningError(msg string, err error)    { m.log.Warnf("%s: %v", msg, err) }
+func (m *mtgLogger) Debug(msg string)                      { m.log.Debugf("%s", msg) }
+func (m *mtgLogger) DebugError(msg string, err error)      { m.log.Debugf("%s: %v", msg, err) }

@@ -1,0 +1,31 @@
+# systemd unit для Linux-сервера ("в составе сайта").
+# Установка:
+#   cp dist/xenomorph-proxy-linux-amd64 /usr/local/bin/xenomorph-proxy
+#   mkdir -p /etc/xenomorph-proxy && cp configs/config.example.yaml /etc/xenomorph-proxy/config.yaml
+#   (заполнить конфиг: адреса, ключи, домен tgweb)
+#   cp deploy/proxyhub.service /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now xenomorph-proxy
+[Unit]
+Description=Xenomorph proxy — селективная маршрутизация через внешние прокси
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Restart=always
+RestartSec=3
+ExecStart=/usr/local/bin/xenomorph-proxy -c /etc/xenomorph-proxy/config.yaml
+RestartSec=3
+
+# прививки безопасности (туннель userspace — root не нужен,
+# но порты <1024 для tgweb потребуют AmbientCapabilities)
+DynamicUser=no
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/etc/xenomorph-proxy
+ProtectHome=true
+PrivateTmp=true
+# tgweb на :443/:80 (mode: acme или cert):
+# AmbientCapabilities=CAP_NET_BIND_SERVICE
+
+[Install]
+WantedBy=multi-user.target

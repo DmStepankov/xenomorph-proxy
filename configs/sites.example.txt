@@ -1,0 +1,40 @@
+# Домены, ходящие через выбранный внешний прокси (суффиксное совпадение —
+# example.com покрывает и поддомены). Один домен в строке, # — комментарий.
+# Файл можно править на ходу — хаб перечитывает его автоматически.
+youtube.com
+youtu.be
+ytimg.com
+googlevideo.com
+instagram.com
+cdninstagram.com
+instagr.am
+facebook.com
+fbcdn.net
+fb.com
+x.com
+twitter.com
+twimg.com
+t.co
+linkedin.com
+licdn.com
+discord.com
+discord.gg
+discordapp.com
+discordapp.net
+medium.com
+telegram.org
+t.me
+telegra.ph
+telesco.pe
+cdn.telegram.org
+claude.ai
+anthropic.com
+claudeusercontent.com
+chatgpt.com
+openai.com
+oaistatic.com
+oaiusercontent.com
+gemini.google.com
+aistudio.google.com
+generativelanguage.googleapis.com
+opencode.ai
