@@ -1,44 +1,46 @@
-# wsprobe — зонды WSS-туннеля
+# wsprobe — WSS tunnel probes
 
-Диагностика wss-фронта транспорт-хоппера (клиент `internal/outputs/wss.go` ↔
-CDN ↔ слушатель `internal/listeners/wstun.go`). Два зонда закрывают разные
-звенья — деградацию локализуют, сравнивая их вывод:
+Diagnostics for the wss front of the transport hopper (client
+`internal/outputs/wss.go` ↔ CDN ↔ listener `internal/listeners/wstun.go`).
+The two probes cover different links — compare their output to localize a
+degradation:
 
-| Зонд | Откуда | Путь | Что изолирует |
+| Probe | Runs on | Path | Isolates |
 |---|---|---|---|
-| `client` | машина с конфигом хаба | клиент → CDN → origin | проверяет **код клиента хаба** как есть |
-| `loopback` | сервер с wstun | сервер → origin без CDN | исключает клиента и CDN: чистый **wstun-релей** |
-| `loopback` через CDN | сервер | сервер → CDN → сервер | чистый вантаж вне национальных фильтров: **исключает локального цензора** |
+| `client` | a machine with a hub config | client → CDN → origin | exercises the **hub client code** as-is |
+| `loopback` | the wstun server | server → origin, no CDN | excludes the client and the CDN: pure **wstun relay** |
+| `loopback` via CDN | the server | server → CDN → server | clean vantage outside national filters: **excludes the local censor** |
 
-Логика локализации: если `loopback` (без CDN) работает, а через CDN — нет,
-вина в CDN-плече; если оба падают одинаково — wstun; если `client` падает, а
-`loopback` жив — клиент хаба.
+Localization logic: if `loopback` (no CDN) works but the CDN variant
+doesn't — the CDN leg is at fault; if both fail the same way — wstun; if
+`client` fails while `loopback` is fine — the hub client.
 
 ## wsprobe-client
 
-Ходит через `outputs.NewWSS` — тот же код, что и боевой хаб (регресс-тест
-`wsNetConn`).
+Goes through `outputs.NewWSS` — the same code the production hub uses
+(a regression test for `wsNetConn`).
 
 ```bash
 WSS_URL=$(awk '/url: wss:/{print $2}' ~/.config/xenomorph-proxy/config.yaml | head -1) \
 TARGET=duckduckgo.com:443 N=10 go run ./tools/wsprobe/client
 ```
 
-- `WSS_URL` — wss://хост:порт/<токен> (обязательно; токен не печатать)
-- `TARGET` — host:port (по умолчанию `www.cloudflare.com:443`)
-- `N` — попыток (по умолчанию 10)
+- `WSS_URL` — wss://host:port/<token> (required; the token is never printed)
+- `TARGET` — host:port (default `www.cloudflare.com:443`)
+- `N` — attempts (default 10)
 
-Коды исходов: `DIAL-FAIL` (не поднялся туннель), `TUNNEL-UP-BUT-HS-FAIL`
-(туннель есть, TLS-до-цели не прошёл — данные умирают в середине),
-`HS-OK-BUT-NO-DATA` (рукопожатие ок, ответ не пришёл), `OK`.
+Outcome codes: `DIAL-FAIL` (tunnel didn't come up),
+`TUNNEL-UP-BUT-HS-FAIL` (tunnel up, TLS-to-target failed — data dies
+mid-stream), `HS-OK-BUT-NO-DATA` (handshake ok, no response), `OK`.
 
 ## wsprobe-loopback
 
-Коннект к origin-порту wstun напрямую (self-signed серт → InsecureSkipVerify),
-кадр-адрес, TLS до цели. `loggingConn` печатает каждый обмен по проводу с
-таймстампами — видно, на каком WS-сообщении встаёт поток.
+Connects straight to the origin port of wstun (self-signed cert →
+InsecureSkipVerify), address frame, TLS to the target. `loggingConn` prints
+every wire exchange with timestamps — you see exactly which WS message the
+stream stalls on.
 
-Сборка и запуск на сервере (токен — из файла токена wstun):
+Build and run on the server (token — from the wstun token file):
 
 ```bash
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -o /tmp/loopprobe ./tools/wsprobe/loopback
@@ -48,30 +50,31 @@ ssh server -- \
    TARGET=duckduckgo.com:443 /home/proxy/loopprobe'
 ```
 
-- `TOKEN` — секрет wstun (обязательно; **экспортируйте заранее** — зонд с
-  пустым токеном молча ловит 403 «неверный токен»)
-- `TARGET` — host:port (по умолчанию `www.cloudflare.com:443`)
-- `ORIGIN` — адрес wstun (по умолчанию `127.0.0.1:2096`)
-- `SOCKS` — socks5 для диала до ORIGIN (если сервер за NAT); пусто = прямой
-- `PATHQ` — путь запроса (по умолчанию `/`); зонд печатает суммарный объём
-  ответа
-- `SNI` — ServerName для TLS к wstun (по умолчанию `t1.example.com`)
-- `N` — попыток (по умолчанию 3)
+- `TOKEN` — the wstun secret (required; **export it first** — with an empty
+  token the probe silently gets 403 "invalid token")
+- `TARGET` — host:port (default `www.cloudflare.com:443`)
+- `ORIGIN` — the wstun address (default `127.0.0.1:2096`)
+- `SOCKS` — socks5 to dial ORIGIN through (if the server is behind NAT);
+  empty = direct
+- `PATHQ` — request path (default `/`); the probe prints the total response
+  size
+- `SNI` — ServerName for TLS to wstun (default `t1.example.com`)
+- `N` — attempts (default 3)
 
-## Заметки методики
+## Methodology notes
 
-- **Мелкий GET — не показатель здоровья фронта.** Роутеры национального
-  уровня на некоторых сетях пропускают рукопожатие и первые сотни байт,
-  но режут объёмную передачу (наблюдалось: обрыв потока после ~2–13 КБ
-  на SNI, отличном от «белых»). Проба «trace = 200» при этом зелёная.
-  Для проверки объёма цельтесь в крупный эндпоинт с выдачей на мегабайты
-  (например `speed.cloudflare.com`, `PATHQ=/__down?bytes=2000000`) и
-  сравнивайте `size_download` с ожидаемым.
-- **`wsNetConn.Read` обязан дочитывать WS-сообщение целиком** (буфер rbuf):
-  gorilla выбрасывает недочитанный остаток при следующем `NextReader` →
-  потеря байт посреди релея и «tls: error decoding message»; симптоматика
-  флапает, потому что зависит от нарезки TCP-сегментов. Клиент-зонд —
-  регресс-тест этого поведения.
-- Уровни деградации сети меняются во времени (фазами) — «не работает
-  сейчас» не значит «сломано навсегда»; повторяйте пробы прежде чем
-  перекладывать инфраструктуру.
+- **A small GET proves nothing about front health.** National-level routers
+  on some networks let the handshake and the first few hundred bytes
+  through but cut bulk transfer (observed: stream death after ~2–13 KB on
+  a non-whitelisted SNI), while a "trace = 200" probe looks green. To test
+  volume, target a large endpoint that serves megabytes (e.g.
+  `speed.cloudflare.com`, `PATHQ=/__down?bytes=2000000`) and compare
+  `size_download` with the expected value.
+- **`wsNetConn.Read` must read the entire WS message** (the rbuf): gorilla
+  discards the unread remainder on the next `NextReader` → byte loss
+  mid-relay and "tls: error decoding message"; the symptom flaps because it
+  depends on TCP segmentation. The client probe doubles as a regression
+  test for this.
+- Network blocking changes in phases — "it doesn't work right now" doesn't
+  mean "it's broken forever"; repeat probes before restructuring your
+  infrastructure.
