@@ -49,3 +49,18 @@ func TestPngAsICO(t *testing.T) {
 		}
 	}
 }
+
+func TestAdminUIURL(t *testing.T) {
+	cases := map[string]string{
+		"0.0.0.0:31780":   "http://127.0.0.1:31780/?token=t",
+		"127.0.0.1:31780": "http://127.0.0.1:31780/?token=t",
+		"192.168.1.5:9":   "http://192.168.1.5:9/?token=t",
+		":31780":          "http://127.0.0.1:31780/?token=t",
+		"[::]:31780":      "http://127.0.0.1:31780/?token=t",
+	}
+	for listen, want := range cases {
+		if got := adminUIURL(listen, "t"); got != want {
+			t.Errorf("adminUIURL(%q) = %q, ожидалось %q", listen, got, want)
+		}
+	}
+}

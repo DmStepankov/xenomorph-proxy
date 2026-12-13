@@ -12,6 +12,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net"
 	"os"
 	"os/exec"
 	"runtime"
@@ -78,7 +79,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	mQuit := systray.AddMenuItem("Выход", "остановить хаб")
 
 	openUI := func() {
-		url := fmt.Sprintf("http://%s/?token=%s", h.cfg.Admin.Listen, h.cfg.Admin.Token)
+		url := adminUIURL(h.cfg.Admin.Listen, h.cfg.Admin.Token)
 		switch runtime.GOOS {
 		case "darwin":
 			_ = exec.Command("open", url).Start()
@@ -192,6 +193,20 @@ func revealLogFile(path string) {
 	default:
 		_ = exec.Command("xdg-open", path).Start()
 	}
+}
+
+// adminUIURL — адрес админки для браузера на ЭТОЙ машине: бинд 0.0.0.0/::
+// не коннектится, локальному браузеру всегда подходит loopback.
+func adminUIURL(listen, token string) string {
+	host, port, err := net.SplitHostPort(listen)
+	if err != nil {
+		host, port = listen, "31780"
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		host = "127.0.0.1"
+	}
+	return fmt.Sprintf("http://%s/?token=%s", net.JoinHostPort(host, port), token)
 }
 
 // traySetIcon ставит иконку семафора. На Windows systray скармливает байты
