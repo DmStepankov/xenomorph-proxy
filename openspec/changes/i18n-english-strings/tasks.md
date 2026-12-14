@@ -34,7 +34,7 @@
 - [x] 5.1 `go build ./... && go vet ./... && go test ./... -count 1` — зелёные;
       кириллица в литералах кода = 0 (проверка grep'ом).
 - [x] 5.2 Спеки синхронизированы (дельты ADDED), `openspec validate --all`.
-- [ ] 5.3 Развёртка новых бинарей: маки (LaunchAgent/nohup), winmishek
+- [x] 5.3 Развёртка новых бинарей: маки (LaunchAgent/nohup), winmishek
       VPS); смоки на каждом.
 - [x] 5.4 Оператор: заметки в `AGENTS.local.md` (греп-шаблоны «конфигурация
       корректна» → «configuration valid») обновлены.
