@@ -67,7 +67,7 @@ func (m *mtprotoListener) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	m.log.Infof("MTProto слушает %s", m.cfg.Listen)
+	m.log.Infof("MTProto listening on %s", m.cfg.Listen)
 	m.up.Store(true)
 	defer m.up.Store(false)
 	go func() {
@@ -126,12 +126,12 @@ func (n *routedNetwork) dialOut(ctx context.Context, network, address string) (n
 	}
 	ip := net.ParseIP(host)
 	if ip == nil {
-		return nil, fmt.Errorf("mtproto: ожидался IP, получен %q", host)
+		return nil, fmt.Errorf("mtproto: expected IP, got %q", host)
 	}
 	if ip.To4() == nil {
 		// AWG tunnels (peer confs) are v4-only: netstack has no v6 route,
 		// a v6 dial yields timeouts/"no route" and burns mtglib retries.
-		return nil, fmt.Errorf("mtproto: v6-цель %q недостижима (туннель v4-only), пропускаю", host)
+		return nil, fmt.Errorf("mtproto: v6 target %q unreachable (v4-only tunnel), skipping", host)
 	}
 	out := n.router.Resolve("", ip)
 	return out.DialContext(ctx, network, net.JoinHostPort(host, port))
@@ -251,19 +251,19 @@ type eventStream struct{ log *logx.Logger }
 func (e *eventStream) Send(_ context.Context, ev mtglib.Event) {
 	switch t := ev.(type) {
 	case mtglib.EventStart:
-		e.log.Debugf("поток %s: клиент %s", t.StreamID(), t.RemoteIP)
+		e.log.Debugf("stream %s: client %s", t.StreamID(), t.RemoteIP)
 	case mtglib.EventConnectedToDC:
-		e.log.Debugf("поток %s: подключен к DC%d (%s)", t.StreamID(), t.DC, t.RemoteIP)
+		e.log.Debugf("stream %s: connected to DC%d (%s)", t.StreamID(), t.DC, t.RemoteIP)
 	case mtglib.EventTraffic:
-		e.log.Debugf("поток %s: %d байт", t.StreamID(), t.Traffic)
+		e.log.Debugf("stream %s: %d bytes", t.StreamID(), t.Traffic)
 	case mtglib.EventFinish:
-		e.log.Debugf("поток %s: завершён", t.StreamID())
+		e.log.Debugf("stream %s: finished", t.StreamID())
 	case mtglib.EventReplayAttack:
-		e.log.Warnf("поток %s: replay-атака", t.StreamID())
+		e.log.Warnf("stream %s: replay attack", t.StreamID())
 	case mtglib.EventConcurrencyLimited:
-		e.log.Warnf("поток %s: достигнут лимит соединений", t.StreamID())
+		e.log.Warnf("stream %s: connection limit reached", t.StreamID())
 	case mtglib.EventIPBlocklisted:
-		e.log.Warnf("поток %s: IP в blocklist", t.StreamID())
+		e.log.Warnf("stream %s: IP in blocklist", t.StreamID())
 	}
 }
 

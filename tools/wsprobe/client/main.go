@@ -38,7 +38,7 @@ import (
 func main() {
 	url := os.Getenv("WSS_URL")
 	if url == "" {
-		fmt.Fprintln(os.Stderr, "задай WSS_URL=wss://хост:порт/<токен>")
+		fmt.Fprintln(os.Stderr, "set WSS_URL=wss://host:port/<token>")
 		os.Exit(2)
 	}
 	target := os.Getenv("TARGET")
@@ -51,7 +51,7 @@ func main() {
 	}
 	host, _, err := net.SplitHostPort(target)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "TARGET должен быть host:port:", err)
+		fmt.Fprintln(os.Stderr, "TARGET must be host:port:", err)
 		os.Exit(2)
 	}
 
@@ -102,7 +102,7 @@ func main() {
 		fmt.Printf("%d OK (dial %v, hs %v) %q\n", i, time.Since(t0), time.Since(hs0), firstLine(buf[:nRead]))
 		tc.Close()
 	}
-	fmt.Printf("=== ИТОГ: ok=%d fail=%d ===\n", ok, fail)
+	fmt.Printf("=== RESULT: ok=%d fail=%d ===\n", ok, fail)
 	if fail > 0 {
 		os.Exit(1)
 	}

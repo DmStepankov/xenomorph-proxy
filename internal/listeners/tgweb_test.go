@@ -39,13 +39,13 @@ func TestParseFramesRoundTrip(t *testing.T) {
 		t.Fatalf("frames = %+v, err = %v", fs, err)
 	}
 	for name, bad := range map[string][]byte{
-		"пусто":           {},
-		"обрезан header":  {1, 0, 0},
-		"обрезан payload": {2, 0, 0, 1, 0, 0, 0, 5, 'x'},
-		"огромный":        {2, 0, 0, 1, 0xff, 0xff, 0xff, 0xff},
+		"empty":             {},
+		"truncated header":  {1, 0, 0},
+		"truncated payload": {2, 0, 0, 1, 0, 0, 0, 5, 'x'},
+		"huge":              {2, 0, 0, 1, 0xff, 0xff, 0xff, 0xff},
 	} {
 		if _, err := parseFrames(bad); err == nil {
-			t.Errorf("%s: ожидалась ошибка", name)
+			t.Errorf("%s: expected error", name)
 		}
 	}
 }
@@ -57,14 +57,14 @@ func TestPageNonceFreshPerResponse(t *testing.T) {
 		p := renderBridgePage(testHost, "BOOT")
 		m := re.FindStringSubmatch(p.csp)
 		if m == nil {
-			t.Fatalf("csp без nonce: %s", p.csp)
+			t.Fatalf("csp without nonce: %s", p.csp)
 		}
 		if seen[m[1]] {
-			t.Fatalf("nonce повторился: %s", m[1])
+			t.Fatalf("nonce repeated: %s", m[1])
 		}
 		seen[m[1]] = true
 		if !strings.Contains(string(p.body), `nonce="`+m[1]+`"`) {
-			t.Fatal("nonce в теле не совпал с CSP")
+			t.Fatal("body nonce does not match CSP")
 		}
 	}
 }
@@ -109,7 +109,7 @@ func (r *rig) bootstrap(t *testing.T) string {
 	}
 	m := bootRe.FindSubmatch(body)
 	if m == nil {
-		t.Fatalf("bootstrap не найден в странице:\n%s", body)
+		t.Fatalf("bootstrap not found in page:\n%s", body)
 	}
 	return string(m[1])
 }
@@ -190,22 +190,22 @@ func TestSessionFlow(t *testing.T) {
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
 	if !strings.Contains(string(body), "It works") {
-		t.Errorf("неверный capability не уводит на публичную страницу: %s", body)
+		t.Errorf("bad capability does not redirect to public page: %s", body)
 	}
 
 	boot := r.bootstrap(t)
 
 	// bad HELLOs must not consume it... but the bootstrap is one-time only for a valid exchange
 	for name, b := range map[string][]byte{
-		"не HELLO":     encodeFrame(frameOPEN, 1, nil),
-		"ненулевой id": encodeFrame(frameHELLO, 5, []byte{1}),
-		"версия не 1":  encodeFrame(frameHELLO, 0, []byte{2}),
-		"два кадра":    append(helloBody(), helloBody()...),
-		"пусто":        nil,
-		"длиннее 64":   append(helloBody(), make([]byte, 100)...),
+		"not HELLO":      encodeFrame(frameOPEN, 1, nil),
+		"nonzero id":     encodeFrame(frameHELLO, 5, []byte{1}),
+		"version not 1":  encodeFrame(frameHELLO, 0, []byte{2}),
+		"two frames":     append(helloBody(), helloBody()...),
+		"empty":          nil,
+		"longer than 64": append(helloBody(), make([]byte, 100)...),
 	} {
 		if resp, _ := r.session(t, boot, b); resp.StatusCode != http.StatusNotFound {
-			t.Errorf("%s: код %d, ожидался 404", name, resp.StatusCode)
+			t.Errorf("%s: code %d, expected 404", name, resp.StatusCode)
 		}
 	}
 	resp2, sess := r.session(t, boot, helloBody())
@@ -214,7 +214,7 @@ func TestSessionFlow(t *testing.T) {
 	}
 	// the bootstrap is one-time
 	if resp, _ := r.session(t, boot, helloBody()); resp.StatusCode != http.StatusNotFound {
-		t.Errorf("повторный bootstrap: код %d, ожидался 404", resp.StatusCode)
+		t.Errorf("repeated bootstrap: code %d, expected 404", resp.StatusCode)
 	}
 
 	ws := r.dial(t, sess)
@@ -222,7 +222,7 @@ func TestSessionFlow(t *testing.T) {
 	u := "ws" + strings.TrimPrefix(r.srv.URL, "http") + "/api/v1/ws"
 	d := websocket.Dialer{Subprotocols: []string{"tproxy-v1." + sess}}
 	if _, resp, err := d.Dial(u, nil); err == nil || resp == nil || resp.StatusCode != http.StatusNotFound {
-		t.Errorf("второй носитель принят: err=%v", err)
+		t.Errorf("second carrier accepted: err=%v", err)
 	}
 
 	send(t, ws, encodeFrame(frameOPEN, 1, nil), encodeFrame(frameDATA, 1, []byte("ping")))
@@ -254,7 +254,7 @@ func TestSessionRemovedWhenCarrierDies(t *testing.T) {
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatal("сессия не удалена после смерти носителя")
+	t.Fatal("session not removed after carrier death")
 }
 
 func TestStreamIDReuseAndDuplicateOpen(t *testing.T) {
@@ -263,13 +263,13 @@ func TestStreamIDReuseAndDuplicateOpen(t *testing.T) {
 
 	send(t, ws, encodeFrame(frameOPEN, 3, nil), encodeFrame(frameOPEN, 3, nil))
 	if fs := recv(t, ws); fs[0].typ != frameCLOSE || fs[0].id != 3 {
-		t.Fatalf("дубликат OPEN: ожидался CLOSE 3, получено %+v", fs)
+		t.Fatalf("duplicate OPEN: expected CLOSE 3, got %+v", fs)
 	}
 	send(t, ws, encodeFrame(frameCLOSE, 3, nil))
 	time.Sleep(50 * time.Millisecond)
 	send(t, ws, encodeFrame(frameOPEN, 3, nil)) // an id must not be reused
 	if fs := recv(t, ws); fs[0].typ != frameCLOSE || fs[0].id != 3 {
-		t.Fatalf("повторный id: ожидался CLOSE 3, получено %+v", fs)
+		t.Fatalf("reused id: expected CLOSE 3, got %+v", fs)
 	}
 	// late DATA/WINDOW/CLOSE on a closed stream — ignored, the carrier stays alive
 	send(t, ws, encodeFrame(frameDATA, 3, []byte("late")), encodeFrame(frameCLOSE, 3, nil))
@@ -284,11 +284,11 @@ func TestStreamIDReuseAndDuplicateOpen(t *testing.T) {
 
 func TestProtocolViolationClosesCarrier(t *testing.T) {
 	cases := map[string][]byte{
-		"OPEN stream 0":   encodeFrame(frameOPEN, 0, nil),
-		"WINDOW нулевой":  encodeFrame(frameWINDOW, 1, []byte{0, 0, 0, 0}),
-		"WINDOW не 4 б.":  encodeFrame(frameWINDOW, 1, []byte{1}),
-		"HELLO повторно":  helloBody(),
-		"неизвестный тип": encodeFrame(0x77, 1, nil),
+		"OPEN stream 0": encodeFrame(frameOPEN, 0, nil),
+		"zero WINDOW":   encodeFrame(frameWINDOW, 1, []byte{0, 0, 0, 0}),
+		"WINDOW not 4B": encodeFrame(frameWINDOW, 1, []byte{1}),
+		"HELLO again":   helloBody(),
+		"unknown type":  encodeFrame(0x77, 1, nil),
 	}
 	for name, frame := range cases {
 		r := newRig(t, echoBackend)
@@ -296,7 +296,7 @@ func TestProtocolViolationClosesCarrier(t *testing.T) {
 		send(t, ws, frame)
 		_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
 		if _, _, err := ws.ReadMessage(); err == nil {
-			t.Errorf("%s: носитель не закрыт", name)
+			t.Errorf("%s: carrier not closed", name)
 		}
 	}
 }
@@ -307,7 +307,7 @@ func TestTextMessageClosesCarrier(t *testing.T) {
 	_ = ws.WriteMessage(websocket.TextMessage, []byte("nope"))
 	_ = ws.SetReadDeadline(time.Now().Add(3 * time.Second))
 	if _, _, err := ws.ReadMessage(); err == nil {
-		t.Fatal("текстовое сообщение должно закрывать носитель")
+		t.Fatal("text message must close the carrier")
 	}
 }
 
@@ -337,7 +337,7 @@ func TestClientCreditViolationAbortsStream(t *testing.T) {
 	_ = ws.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	if _, _, err := ws.ReadMessage(); err != nil {
 		if ne, ok := err.(net.Error); !ok || !ne.Timeout() {
-			t.Fatalf("носитель закрыт после нарушения одного потока: %v", err)
+			t.Fatalf("carrier closed after single-stream violation: %v", err)
 		}
 	}
 }
@@ -380,7 +380,7 @@ drain:
 		select {
 		case f, ok := <-frames:
 			if !ok {
-				t.Fatal("носитель закрыт")
+				t.Fatal("carrier closed")
 			}
 			if f.typ == frameDATA {
 				if len(f.payload) > maxDataChunk {
@@ -394,7 +394,7 @@ drain:
 		}
 	}
 	if got != streamWindow {
-		t.Fatalf("без WINDOW получено %d байт, ожидалось ровно %d", got, streamWindow)
+		t.Fatalf("without WINDOW got %d bytes, expected exactly %d", got, streamWindow)
 	}
 
 	// the client issues credit — the stream continues
@@ -407,13 +407,13 @@ drain:
 		select {
 		case f, ok := <-frames:
 			if !ok {
-				t.Fatal("носитель закрыт")
+				t.Fatal("carrier closed")
 			}
 			if f.typ == frameDATA {
 				more += int64(len(f.payload))
 			}
 		case <-timeout:
-			t.Fatalf("после WINDOW получено только %d байт", more)
+			t.Fatalf("after WINDOW got only %d bytes", more)
 		}
 	}
 }

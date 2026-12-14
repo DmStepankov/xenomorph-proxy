@@ -2,8 +2,8 @@ package hub
 
 // loginHTML — the token entry form (served on 401 for the "/" page).
 const loginHTML = `<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>xenomorph-proxy — вход</title><style>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>xenomorph-proxy — sign in</title><style>
 body{margin:0;display:grid;place-items:center;min-height:100vh;background:#0d1117;color:#c9d1d9;
 font:14px/1.5 -apple-system,'Segoe UI',Roboto,sans-serif}
 form{background:#161b22;border:1px solid #30363d;border-radius:10px;padding:24px;width:280px}
@@ -15,15 +15,15 @@ border-radius:6px;padding:7px;cursor:pointer}
 p{color:#8b949e;font-size:12px;margin:0 0 10px}
 </style></head><body>
 <form onsubmit="location.replace('/?token='+encodeURIComponent(document.getElementById('t').value.trim()));return false">
-<h1>xenomorph-proxy</h1><p>Введите admin.token:</p>
+<h1>xenomorph-proxy</h1><p>Enter the admin.token:</p>
 <input id="t" type="password" autofocus autocomplete="current-password">
-<button type="submit">Войти</button>
+<button type="submit">Sign in</button>
 </form></body></html>`
 
 // adminHTML — the minimalist management UI: status indicators,
 // live logs (SSE), site list editor, hot-reload, PAC.
 const adminHTML = `<!doctype html>
-<html lang="ru">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -69,20 +69,20 @@ a{color:var(--accent)}
 <span class="meta" id="status"></span>
 <span class="meta" id="version"></span>
 <span style="flex:1"></span>
-<button onclick="reloadRules()">Перезагрузить правила</button>
-<button onclick="restartService()">Перезапустить сервис</button>
+<button onclick="reloadRules()">Reload rules</button>
+<button onclick="restartService()">Restart service</button>
 </header>
 <main>
-<section><h2>Слушатели</h2><table id="listeners"></table></section>
-<section><h2>Выходные плагины</h2><table id="outputs"></table></section>
+<section><h2>Listeners</h2><table id="listeners"></table></section>
+<section><h2>Output plugins</h2><table id="outputs"></table></section>
 <section id="edit" style="grid-column:1/3;display:none"><h2 id="edit-title"></h2>
 <textarea id="edit-yaml" style="height:220px"></textarea>
-<div style="margin-top:8px"><button onclick="applyOutput()">Применить</button>
-<button onclick="this.closest('section').style.display='none'">Отмена</button></div></section>
-<section><h2>Правила маршрутизации</h2><div id="router"></div></section>
-<section><h2>Telegram-ссылки / PAC</h2><div id="links" class="links"></div></section>
-<section class="rulefile" style="grid-column:1/3"><h2>Списки сайтов</h2><div id="rules"></div></section>
-<section style="grid-column:1/3"><h2>Логи</h2></section>
+<div style="margin-top:8px"><button onclick="applyOutput()">Apply</button>
+<button onclick="this.closest('section').style.display='none'">Cancel</button></div></section>
+<section><h2>Routing rules</h2><div id="router"></div></section>
+<section><h2>Telegram links / PAC</h2><div id="links" class="links"></div></section>
+<section class="rulefile" style="grid-column:1/3"><h2>Site lists</h2><div id="rules"></div></section>
+<section style="grid-column:1/3"><h2>Logs</h2></section>
 </main>
 <div id="logs"></div>
 <script>
@@ -98,25 +98,25 @@ async function refresh(){
   const ok=st.listeners.every(l=>l.up);
   const down=st.listeners.filter(l=>!l.up).length;
   $('indicator').classList.toggle('ok',ok);
-  $('status').textContent=ok?'🟢 все слушатели подняты':'🔴 слушателей down: '+down;
+  $('status').textContent=ok?'🟢 all listeners up':'🔴 listeners down: '+down;
   document.title=(ok?'🟢 ':'🔴 ')+'xenomorph-proxy';
-  $('version').textContent='v'+st.version+' · uptime '+Math.floor(st.uptime/60)+'м';
-  $('listeners').innerHTML='<tr><th>имя</th><th>тип</th><th>адрес</th><th>статус</th></tr>'+
+  $('version').textContent='v'+st.version+' · uptime '+Math.floor(st.uptime/60)+'m';
+  $('listeners').innerHTML='<tr><th>name</th><th>type</th><th>address</th><th>status</th></tr>'+
    st.listeners.map(l=>'<tr><td>'+l.name+'</td><td>'+l.type+'</td><td>'+l.addr+'</td><td>'+
     '<span class="dot '+(l.up?'ok':'bad')+'"></span>'+(l.up?'up':'down')+'</td></tr>').join('');
-  $('outputs').innerHTML='<tr><th>имя</th><th>тип</th><th>состояние</th><th>дозвоны</th><th>ошибки</th><th></th></tr>'+
+  $('outputs').innerHTML='<tr><th>name</th><th>type</th><th>state</th><th>dials</th><th>errors</th><th></th></tr>'+
    st.outputs.map(o=>{
     const off=o.enabled===false;
-    const state=off?'<span class="dot" style="background:var(--dim)"></span>выведен'
-     :'<span class="dot '+(o.healthy?'ok':'bad')+'"></span>'+(o.healthy?'здоров':'сбой');
+    const state=off?'<span class="dot" style="background:var(--dim)"></span>disabled'
+     :'<span class="dot '+(o.healthy?'ok':'bad')+'"></span>'+(o.healthy?'healthy':'failing');
     return '<tr'+(off?' style="opacity:.5"':'')+'><td>'+o.name+'</td><td>'+o.kind+'</td><td>'+state+
      '</td><td>'+o.dials+'</td><td>'+o.failed+'</td>'+
-     '<td><button title="тумблер" onclick="toggleOutput(\''+o.name+'\','+(!off)+')">'+(off?'ввести':'вывести')+'</button> '+
-     '<button title="конфиг" onclick="editOutput(\''+o.name+'\')">✎</button> '+
-     '<button title="перезапустить" onclick="reloadOutput(\''+o.name+'\')">↻</button></td>'+
+     '<td><button title="toggle" onclick="toggleOutput(\''+o.name+'\','+(!off)+')">'+(off?'enable':'disable')+'</button> '+
+     '<button title="config" onclick="editOutput(\''+o.name+'\')">✎</button> '+
+     '<button title="restart" onclick="reloadOutput(\''+o.name+'\')">↻</button></td>'+
      (o.last_error?'<td style="color:var(--bad)">'+o.last_error+'</td>':'<td></td>')+'</tr>';
    }).join('');
-   $('router').innerHTML='<table><tr><th>правило</th><th>группа</th><th>записей</th><th>→ плагин</th></tr>'+
+   $('router').innerHTML='<table><tr><th>rule</th><th>group</th><th>entries</th><th>→ plugin</th></tr>'+
     st.router.rules.map(r=>'<tr><td>'+r.name+'</td><td>'+r.name+'</td><td>'+r.count+'</td>'+
      '<td><select onchange="setRuleOutput(\''+r.name+'\',this.value)">'+
      st.outputs.map(o=>'<option '+(r.output===o.name?'selected':'')+'>'+o.name+'</option>').join('')+
@@ -128,22 +128,22 @@ async function refresh(){
    '<b>'+k+'</b>: <a href="'+v+'">'+v+'</a> <button class="copy" data-copy="'+v+'">⧉</button>').join('<br>')||'—';
   $('links').innerHTML=links+'<br><br>PAC: <a href="/pac?'+auth+'&host='+location.hostname+'&port=31781&type=http">/pac</a>';
   document.querySelectorAll('.copy').forEach(b=>b.onclick=()=>{navigator.clipboard.writeText(b.dataset.copy); b.textContent='✓'; setTimeout(()=>b.textContent='⧉',1200);});
- }catch(e){ $('indicator').classList.remove('ok'); $('status').textContent='🔴 нет связи с админкой'; document.title='🔴 xenomorph-proxy'; }
+ }catch(e){ $('indicator').classList.remove('ok'); $('status').textContent='🔴 no connection to the admin panel'; document.title='🔴 xenomorph-proxy'; }
 }
 
 async function loadRules(){
  const rules=await (await fetch('/api/rules?'+auth)).json();
  $('rules').innerHTML=rules.map(r=>'<div class="head"><b>'+r.name+'</b> <span class="meta">'+
-  r.type+' · файл: '+r.file+' → '+r.output+'</span></div>'+
+  r.type+' · file: '+r.file+' → '+r.output+'</span></div>'+
   '<textarea id="rule-'+r.name+'">'+r.content.replace(/</g,'&lt;')+'</textarea>'+
-  '<div style="margin:6px 0 14px"><button onclick="saveRule(\''+r.name+'\')">Сохранить «'+r.name+'»</button></div>').join('');
+  '<div style="margin:6px 0 14px"><button onclick="saveRule(\''+r.name+'\')">Save "'+r.name+'"</button></div>').join('');
 }
 
 async function saveRule(name){
  const content=document.getElementById('rule-'+name).value;
  const resp=await fetch('/api/rules/save?'+auth,{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({name,content})});
- if(resp.status===204){ alert('Сохранено и перезагружено'); } else { alert('Ошибка: '+await resp.text()); }
+ if(resp.status===204){ alert('Saved and reloaded'); } else { alert('Error: '+await resp.text()); }
 }
 
 async function reloadRules(){
@@ -154,39 +154,39 @@ async function reloadRules(){
 function editOutput(name){
  const p=$('edit');
  p.style.display='block'; p.dataset.name=name;
- $('edit-title').textContent='Конфиг плагина «'+name+'» (yaml; комментарии исходного config.yaml при применении теряются)';
+ $('edit-title').textContent='Config of plugin "'+name+'" (yaml; comments of the original config.yaml are lost on apply)';
  fetch('/api/outputs/'+encodeURIComponent(name)+'?'+auth).then(r=>r.text()).then(t=>{$('edit-yaml').value=t;});
 }
 function applyOutput(){
  const name=$('edit').dataset.name;
  fetch('/api/outputs/'+encodeURIComponent(name)+'?'+auth,{method:'PUT',headers:{'Content-Type':'application/yaml'},body:$('edit-yaml').value})
-  .then(async r=>{ if(r.status===204){ $('edit').style.display='none'; refresh(); } else { alert('Ошибка: '+await r.text()); }});
+  .then(async r=>{ if(r.status===204){ $('edit').style.display='none'; refresh(); } else { alert('Error: '+await r.text()); }});
 }
 function reloadOutput(name){
  fetch('/api/outputs/'+encodeURIComponent(name)+'/reload?'+auth,{method:'POST'})
-  .then(async r=>{ if(r.status===204){ refresh(); } else { alert('Ошибка: '+await r.text()); }});
+  .then(async r=>{ if(r.status===204){ refresh(); } else { alert('Error: '+await r.text()); }});
 }
 function toggleOutput(name,on){
  fetch('/api/outputs/'+encodeURIComponent(name)+(on?'/enable':'/disable')+'?'+auth,{method:'POST'})
-  .then(async r=>{ if(r.status===204){ refresh(); } else { alert('Ошибка: '+await r.text()); }});
+  .then(async r=>{ if(r.status===204){ refresh(); } else { alert('Error: '+await r.text()); }});
 }
 function setRuleOutput(name,output){
  fetch('/api/rules/'+encodeURIComponent(name)+'/output?'+auth,{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify({output})})
-  .then(async r=>{ if(r.status===204){ refresh(); loadRules(); } else { alert('Ошибка: '+await r.text()); refresh(); } });
+  .then(async r=>{ if(r.status===204){ refresh(); loadRules(); } else { alert('Error: '+await r.text()); refresh(); } });
 }
 function setDefaultOutput(output){
  fetch('/api/router/default?'+auth,{method:'POST',
   headers:{'Content-Type':'application/json'},body:JSON.stringify({output})})
-  .then(async r=>{ if(r.status===204){ refresh(); } else { alert('Ошибка: '+await r.text()); refresh(); } });
+  .then(async r=>{ if(r.status===204){ refresh(); } else { alert('Error: '+await r.text()); refresh(); } });
 }
 function restartService(){
- if(!confirm('Перезапустить сервис? Супервизор (systemd/launchd) поднимет его заново.')) return;
+ if(!confirm('Restart the service? The supervisor (systemd/launchd) will bring it back up.')) return;
  fetch('/api/service/restart?'+auth,{method:'POST'});
  setTimeout(()=>location.reload(),3000);
 }
 
-// живые логи
+// live logs
 const logsEl=$('logs');
 const es=new EventSource('/api/logs?'+auth);
 es.onmessage=(ev)=>{

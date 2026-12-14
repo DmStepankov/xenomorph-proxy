@@ -45,7 +45,7 @@ func newVless(cfg config.OutputConfig, log *logx.Logger) (*vlessOutput, error) {
 	// Extreme values are not forbidden (operator's manual experiments),
 	// but we warn: <64 is uselessly small, >1400 causes MTU fragmentation.
 	if s := cfg.Fragment.Size; s != 0 && (s < 64 || s > 1400) {
-		log.Warnf("vless %q: fragment.size=%d — экстремальное значение (<64 — бессмысленно мелко, >1400 — MTU-фрагментация)", cfg.Name, s)
+		log.Warnf("vless %q: fragment.size=%d — extreme value (<64 is uselessly small, >1400 causes MTU fragmentation)", cfg.Name, s)
 	}
 	if len(cfg.UUID) != 16 {
 		// hyphenated UUID string — normalize to 16 bytes right away
@@ -121,7 +121,7 @@ func (v *vlessOutput) probePrimary() {
 
 func (v *vlessOutput) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
-		return nil, fmt.Errorf("vless: сеть %q не поддерживается", network)
+		return nil, fmt.Errorf("vless: network %q is not supported", network)
 	}
 
 	addrs := v.addresses()
@@ -139,11 +139,11 @@ func (v *vlessOutput) DialContext(ctx context.Context, network, addr string) (ne
 		}
 		atomic.AddUint64(&v.dials, 1)
 		v.lastGood.Store(server)
-		v.log.Debugf("CONNECT %s: %s (попытка %d/%d, %v)", addr, server, i+1, len(addrs), time.Since(started))
+		v.log.Debugf("CONNECT %s: %s (attempt %d/%d, %v)", addr, server, i+1, len(addrs), time.Since(started))
 		return conn, nil
 	}
 	atomic.AddUint64(&v.failed, 1)
-	v.setErr(fmt.Sprintf("все адреса недоступны: %v", lastErr))
+	v.setErr(fmt.Sprintf("all addresses are unavailable: %v", lastErr))
 	return nil, fmt.Errorf("vless: %w", lastErr)
 }
 
@@ -209,7 +209,7 @@ func vlessRequest(conn net.Conn, uuid, addr string) (net.Conn, error) {
 
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, fmt.Errorf("vless: адрес %q: %w", addr, err)
+		return nil, fmt.Errorf("vless: address %q: %w", addr, err)
 	}
 	port, err := parsePort(portStr)
 	if err != nil {
@@ -256,7 +256,7 @@ func encodeAddrVless(host string, port int) ([]byte, error) {
 		buf = append(buf, net.ParseIP(host).To16()...)
 	default:
 		if len(host) > 255 {
-			return nil, fmt.Errorf("адрес %q: слишком длинный домен", host)
+			return nil, fmt.Errorf("address %q: domain name is too long", host)
 		}
 		buf = append(buf, 0x02, byte(len(host))) // domain
 		buf = append(buf, host...)
@@ -272,7 +272,7 @@ func parseUUID(s string) ([]byte, error) {
 		}
 	}
 	if len(clean) != 32 {
-		return nil, fmt.Errorf("vless: uuid %q не является UUID", s)
+		return nil, fmt.Errorf("vless: %q is not a valid UUID", s)
 	}
 	out := make([]byte, 16)
 	if _, err := hex.Decode(out, []byte(clean)); err != nil {
@@ -285,12 +285,12 @@ func parsePort(s string) (int, error) {
 	port := 0
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
-			return 0, fmt.Errorf("vless: порт %q", s)
+			return 0, fmt.Errorf("vless: port %q", s)
 		}
 		port = port*10 + int(s[i]-'0')
 	}
 	if port <= 0 || port > 65535 {
-		return 0, fmt.Errorf("vless: порт %q вне диапазона", s)
+		return 0, fmt.Errorf("vless: port %q is out of range", s)
 	}
 	return port, nil
 }
@@ -330,7 +330,7 @@ func (c *vlessConn) readResp() error {
 		return fmt.Errorf("vless: read response: %w", err)
 	}
 	if resp[0] != 0x00 {
-		return fmt.Errorf("vless: неожиданная версия ответа 0x%02x", resp[0])
+		return fmt.Errorf("vless: unexpected response version 0x%02x", resp[0])
 	}
 	if resp[1] > 0 {
 		addon := make([]byte, resp[1])

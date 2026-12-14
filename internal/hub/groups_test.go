@@ -29,7 +29,7 @@ func writeConf(t *testing.T, files map[string]string, yamlBody string) string {
 
 func TestImplicitGroupCompat(t *testing.T) { // 4.1: legacy rule form = implicit group
 	cfg := writeConf(t, map[string]string{
-		"sites.txt": "example.org\n# коммент\ngoogle.com\n",
+		"sites.txt": "example.org\n# comment\ngoogle.com\n",
 	}, `
 listeners:
   - name: http
@@ -52,7 +52,7 @@ router:
 	}
 	rules := h.router.Snapshot().Rules
 	if len(rules) != 1 || len(rules[0].Entries) != 2 || rules[0].Output != "d" {
-		t.Fatalf("неявная группа не скомпилировалась: %+v", rules)
+		t.Fatalf("implicit group did not compile: %+v", rules)
 	}
 }
 
@@ -82,19 +82,19 @@ router:
 	}
 	rules := h.router.Snapshot().Rules
 	if len(rules) != 1 || rules[0].Output != "vps-awg" {
-		t.Fatalf("правило не на vps-awg: %+v", rules)
+		t.Fatalf("rule not on vps-awg: %+v", rules)
 	}
 	if err := h.UpdateRuleOutput("telegram", "vps-main"); err != nil {
 		t.Fatal(err)
 	}
 	rules = h.router.Snapshot().Rules
 	if rules[0].Output != "vps-main" {
-		t.Fatalf("переназначение не применилось: %s", rules[0].Output)
+		t.Fatalf("retarget not applied: %s", rules[0].Output)
 	}
 	// state lives in the config file
 	data, _ := os.ReadFile(cfg)
 	if !strings.Contains(string(data), "output: vps-main") {
-		t.Fatal("config.yaml не сохранён")
+		t.Fatal("config.yaml not saved")
 	}
 }
 
@@ -127,22 +127,22 @@ router:
 		t.Fatal(err)
 	}
 	if h.IsOutputEnabled("d") {
-		t.Fatal("должен быть выведен")
+		t.Fatal("expected to be disabled")
 	}
 	// dialing a disabled plugin = error (the listener will answer 502)
 	if _, err := h.outputs["d"].DialContext(nil, "tcp", "example.com:443"); err == nil {
-		t.Fatal("ожидался отказ выведенного плагина")
+		t.Fatal("expected error from disabled plugin")
 	}
 	// re-enable
 	if err := h.SetOutputEnabled("d", true); err != nil {
 		t.Fatal(err)
 	}
 	if !h.IsOutputEnabled("d") {
-		t.Fatal("должен быть введён")
+		t.Fatal("expected to be enabled")
 	}
 	data, _ := os.ReadFile(cfg)
 	if !strings.Contains(string(data), "enabled: true") {
-		t.Fatal("состояние не сохранено в config.yaml")
+		t.Fatal("state not saved to config.yaml")
 	}
 	var _ = httptest.NewRecorder
 	var _ = http.StatusOK

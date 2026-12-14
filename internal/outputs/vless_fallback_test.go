@@ -68,14 +68,14 @@ func TestFallbackDeadPrimary(t *testing.T) { // 3.1
 
 	conn, err := v.DialContext(context.Background(), "tcp", "example.com:443")
 	if err != nil {
-		t.Fatalf("dial должен пройти через fallback: %v", err)
+		t.Fatalf("dial must go through fallback: %v", err)
 	}
 	conn.Close()
 	if v.Dials() != 1 || v.Failed() != 0 {
-		t.Fatalf("счётчики: dials=%d failed=%d (ожидалось 1/0)", v.Dials(), v.Failed())
+		t.Fatalf("counters: dials=%d failed=%d (expected 1/0)", v.Dials(), v.Failed())
 	}
 	if g, _ := v.lastGood.Load().(string); g != "10.255.255.2:2" {
-		t.Fatalf("sticky: %q (ожидался fallback-адрес)", g)
+		t.Fatalf("sticky: %q (expected fallback address)", g)
 	}
 }
 
@@ -87,16 +87,16 @@ func TestStickyPreferredThenReset(t *testing.T) { // 3.2
 
 	conn, err := v.DialContext(context.Background(), "tcp", "example.com:443")
 	if err != nil {
-		t.Fatalf("dial после сброса sticky: %v", err)
+		t.Fatalf("dial after sticky reset: %v", err)
 	}
 	conn.Close()
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	if len(rec.calls) < 2 || rec.calls[0] != "10.255.255.2:2" || rec.calls[1] != "10.255.255.1:1" {
-		t.Fatalf("порядок: %v (ожидался sticky → server)", rec.calls)
+		t.Fatalf("order: %v (expected sticky → server)", rec.calls)
 	}
 	if g, _ := v.lastGood.Load().(string); g != "10.255.255.1:1" {
-		t.Fatalf("sticky не вернулся к server: %q", g)
+		t.Fatalf("sticky did not return to server: %q", g)
 	}
 }
 
@@ -106,15 +106,15 @@ func TestNoFallbacksUnchanged(t *testing.T) { // 3.3
 	v.dialFn = rec.fn
 
 	if _, err := v.DialContext(context.Background(), "tcp", "example.com:443"); err == nil {
-		t.Fatal("ожидалась ошибка (все адреса мертвы)")
+		t.Fatal("expected an error (all addresses are dead)")
 	}
 	if v.Failed() != 1 || v.Dials() != 0 {
-		t.Fatalf("счётчики: dials=%d failed=%d (ожидалось 0/1)", v.Dials(), v.Failed())
+		t.Fatalf("counters: dials=%d failed=%d (expected 0/1)", v.Dials(), v.Failed())
 	}
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	if len(rec.calls) != 1 {
-		t.Fatalf("попыток: %d (ожидалась одна)", len(rec.calls))
+		t.Fatalf("attempts: %d (expected one)", len(rec.calls))
 	}
 }
 
@@ -132,7 +132,7 @@ func TestStickySkipsPrimary(t *testing.T) { // 2.2: a live sticky does not pay t
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
 	if len(rec.calls) != 1 || rec.calls[0] != "10.255.255.2:2" {
-		t.Fatalf("первым должен идти sticky: %v", rec.calls)
+		t.Fatalf("sticky must go first: %v", rec.calls)
 	}
 }
 
@@ -144,7 +144,7 @@ func TestProbePrimaryAlive(t *testing.T) { // 2.1
 
 	v.probePrimary()
 	if g, _ := v.lastGood.Load().(string); g != "10.255.255.1:1" {
-		t.Fatalf("проба не вернула первичный: %q", g)
+		t.Fatalf("probe did not return the primary: %q", g)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestProbePrimaryDead(t *testing.T) { // 2.2
 
 	v.probePrimary()
 	if g, _ := v.lastGood.Load().(string); g != "10.255.255.2:2" {
-		t.Fatalf("проба мёртвого первичного не должна менять sticky: %q", g)
+		t.Fatalf("probing a dead primary must not change sticky: %q", g)
 	}
 }
 
@@ -181,7 +181,7 @@ func TestParallelInstancesIsolation(t *testing.T) { // 3.4
 
 	// isolated counters/sticky
 	if v1.Dials() != 1 || v2.Dials() != 1 {
-		t.Fatalf("dials: %d/%d (ожидается 1/1)", v1.Dials(), v2.Dials())
+		t.Fatalf("dials: %d/%d (expected 1/1)", v1.Dials(), v2.Dials())
 	}
 	if g, _ := v1.lastGood.Load().(string); g != "10.255.255.1:1" {
 		t.Fatalf("v1 sticky: %q", g)

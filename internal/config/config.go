@@ -196,11 +196,11 @@ type RouterConfig struct {
 func Load(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("чтение конфига: %w", err)
+		return nil, fmt.Errorf("reading config: %w", err)
 	}
 	var c Config
 	if err := yaml.Unmarshal(data, &c); err != nil {
-		return nil, fmt.Errorf("разбор YAML: %w", err)
+		return nil, fmt.Errorf("parsing YAML: %w", err)
 	}
 	if err := c.Validate(); err != nil {
 		return nil, err
@@ -233,10 +233,10 @@ func (c *Config) validateAdmin() error {
 		return nil
 	}
 	if c.Admin.Token == "" {
-		return fmt.Errorf("admin.listen %q доступен не только локально: задайте admin.token (от %d символов) или слушайте 127.0.0.1", c.Admin.Listen, minAdminTokenLen)
+		return fmt.Errorf("admin.listen %q is not loopback-only: set admin.token (at least %d characters) or listen on 127.0.0.1", c.Admin.Listen, minAdminTokenLen)
 	}
 	if len(c.Admin.Token) < minAdminTokenLen {
-		return fmt.Errorf("admin.token слишком короткий: нужно от %d символов, пока admin.listen %q доступен не только локально", minAdminTokenLen, c.Admin.Listen)
+		return fmt.Errorf("admin.token too short: need at least %d characters while admin.listen %q is not loopback-only", minAdminTokenLen, c.Admin.Listen)
 	}
 	return nil
 }
@@ -244,7 +244,7 @@ func (c *Config) validateAdmin() error {
 // Validate checks the sections for consistency.
 func (c *Config) Validate() error {
 	if c.Log.Rotation != nil && (c.Log.Rotation.MaxMB < 1 || c.Log.Rotation.Keep < 1) {
-		return fmt.Errorf("log.rotation: max_mb и keep должны быть ≥ 1")
+		return fmt.Errorf("log.rotation: max_mb and keep must be >= 1")
 	}
 	if err := c.validateAdmin(); err != nil {
 		return err
@@ -253,70 +253,70 @@ func (c *Config) Validate() error {
 	for i := range c.Outputs {
 		o := &c.Outputs[i]
 		if o.Name == "" {
-			return fmt.Errorf("outputs[%d]: пустое имя", i)
+			return fmt.Errorf("outputs[%d]: empty name", i)
 		}
 		if _, dup := outputNames[o.Name]; dup {
-			return fmt.Errorf("output %q: имя дублируется", o.Name)
+			return fmt.Errorf("output %q: duplicate name", o.Name)
 		}
 		switch o.Type {
 		case "direct":
 		case "bearer":
 			if o.Upstream == "" {
-				return fmt.Errorf("output %q (bearer): не задан upstream", o.Name)
+				return fmt.Errorf("output %q (bearer): upstream not set", o.Name)
 			}
 		case "kerberos":
 			if o.Upstream == "" {
-				return fmt.Errorf("output %q (kerberos): не задан upstream", o.Name)
+				return fmt.Errorf("output %q (kerberos): upstream not set", o.Name)
 			}
 			if o.Curl == "" {
 				o.Curl = "/usr/bin/curl"
 			}
 		case "vless":
 			if o.Server == "" || o.UUID == "" || o.ServerName == "" || o.PublicKey == "" {
-				return fmt.Errorf("output %q (vless): нужны server, uuid, server_name, public_key", o.Name)
+				return fmt.Errorf("output %q (vless): server, uuid, server_name, public_key are required", o.Name)
 			}
 		case "amneziawg":
 			if o.Conf == "" {
-				return fmt.Errorf("output %q (amneziawg): не задан conf", o.Name)
+				return fmt.Errorf("output %q (amneziawg): conf not set", o.Name)
 			}
 			if o.MTU == 0 {
 				o.MTU = 1200
 			}
 		case "wss":
 			if !strings.HasPrefix(o.WSSUrl, "wss://") && !strings.HasPrefix(o.WSSUrl, "ws://") {
-				return fmt.Errorf("output %q (wss): url должен начинаться с wss://", o.Name)
+				return fmt.Errorf("output %q (wss): url must start with wss://", o.Name)
 			}
 			if i := strings.Index(o.WSSUrl, "://"); i != -1 {
 				path := o.WSSUrl[strings.Index(o.WSSUrl[i+3:], "/")+i+3:]
 				if len(strings.TrimPrefix(path, "/")) < 32 {
-					return fmt.Errorf("output %q (wss): токен в пути url — минимум 32 символа", o.Name)
+					return fmt.Errorf("output %q (wss): url path token must be at least 32 characters", o.Name)
 				}
 			}
 		case "hopper":
 			if o.Hop.Secret == "" {
-				return fmt.Errorf("output %q (hopper): не задан hop.secret", o.Name)
+				return fmt.Errorf("output %q (hopper): hop.secret not set", o.Name)
 			}
 			if o.Hop.Slot != 0 && o.Hop.Slot < 10*time.Second {
-				return fmt.Errorf("output %q (hopper): hop.slot %v слишком мал (минимум 10s)", o.Name, o.Hop.Slot)
+				return fmt.Errorf("output %q (hopper): hop.slot %v too small (minimum 10s)", o.Name, o.Hop.Slot)
 			}
 			if len(o.Hop.Fronts) == 0 {
-				return fmt.Errorf("output %q (hopper): нужен хотя бы один hop.fronts", o.Name)
+				return fmt.Errorf("output %q (hopper): at least one hop.fronts is required", o.Name)
 			}
 			for j, f := range o.Hop.Fronts {
 				if f.Type == "hopper" {
-					return fmt.Errorf("output %q (hopper): фронт [%d] не может быть hopper (вложение не поддерживается)", o.Name, j)
+					return fmt.Errorf("output %q (hopper): front [%d] cannot be hopper (nesting is not supported)", o.Name, j)
 				}
 				if f.Priority < 0 {
-					return fmt.Errorf("output %q (hopper): фронт [%d]: priority < 0", o.Name, j)
+					return fmt.Errorf("output %q (hopper): front [%d]: priority < 0", o.Name, j)
 				}
 				switch f.Type {
 				case "vless", "amneziawg", "direct", "wss":
 				default:
-					return fmt.Errorf("output %q (hopper): фронт [%d]: неизвестный тип %q", o.Name, j, f.Type)
+					return fmt.Errorf("output %q (hopper): front [%d]: unknown type %q", o.Name, j, f.Type)
 				}
 			}
 		default:
-			return fmt.Errorf("output %q: неизвестный тип %q", o.Name, o.Type)
+			return fmt.Errorf("output %q: unknown type %q", o.Name, o.Type)
 		}
 		if o.ConnectTimeout == 0 {
 			o.ConnectTimeout = 15 * time.Second
@@ -324,7 +324,7 @@ func (c *Config) Validate() error {
 		outputNames[o.Name] = configType{kind: o.Type, idx: i}
 	}
 	if _, ok := outputNames[c.Router.Default]; !ok {
-		return fmt.Errorf("router.default: output %q не определён", c.Router.Default)
+		return fmt.Errorf("router.default: output %q is not defined", c.Router.Default)
 	}
 	if c.Router.PollInterval == 0 {
 		c.Router.PollInterval = 3 * time.Second
@@ -336,32 +336,32 @@ func (c *Config) Validate() error {
 	for i := range c.Listeners {
 		l := &c.Listeners[i]
 		if l.Name == "" || l.Listen == "" {
-			return fmt.Errorf("listeners[%d]: нужны name и listen", i)
+			return fmt.Errorf("listeners[%d]: name and listen are required", i)
 		}
 		if listenerNames[l.Name] {
-			return fmt.Errorf("listener %q: имя дублируется", l.Name)
+			return fmt.Errorf("listener %q: duplicate name", l.Name)
 		}
 		listenerNames[l.Name] = true
 		switch l.Type {
 		case "http", "socks5":
 		case "wstun":
 			if len(l.Secret) < 32 {
-				return fmt.Errorf("listener %q (wstun): secret — токен минимум 32 символа (hex)", l.Name)
+				return fmt.Errorf("listener %q (wstun): secret must be a token of at least 32 characters (hex)", l.Name)
 			}
 		case "mtproto":
 			if l.Secret == "" {
-				return fmt.Errorf("listener %q (mtproto): не задан secret", l.Name)
+				return fmt.Errorf("listener %q (mtproto): secret not set", l.Name)
 			}
 			mtprotoNames[l.Name] = true
 		case "tgweb":
 			if l.Hostname == "" || l.WebSecret == "" {
-				return fmt.Errorf("listener %q (tgweb): нужны hostname и web_secret", l.Name)
+				return fmt.Errorf("listener %q (tgweb): hostname and web_secret are required", l.Name)
 			}
 			if l.Carrier == "" {
 				l.Carrier = "websocket"
 			}
 			if l.Carrier != "websocket" {
-				return fmt.Errorf("listener %q (tgweb): поддерживается carrier=websocket, задан %q", l.Name, l.Carrier)
+				return fmt.Errorf("listener %q (tgweb): only carrier=websocket is supported, got %q", l.Name, l.Carrier)
 			}
 			switch l.TLS.Mode {
 			case "":
@@ -369,7 +369,7 @@ func (c *Config) Validate() error {
 			case "external":
 			case "cert":
 				if l.TLS.Cert == "" || l.TLS.Key == "" {
-					return fmt.Errorf("listener %q (tgweb): mode=cert требует cert и key", l.Name)
+					return fmt.Errorf("listener %q (tgweb): mode=cert requires cert and key", l.Name)
 				}
 			case "acme":
 				if l.TLS.CacheDir == "" {
@@ -379,51 +379,51 @@ func (c *Config) Validate() error {
 					l.TLS.HTTPPort = ":80"
 				}
 			default:
-				return fmt.Errorf("listener %q (tgweb): tls.mode %q не из external|acme|cert", l.Name, l.TLS.Mode)
+				return fmt.Errorf("listener %q (tgweb): tls.mode %q must be one of external|acme|cert", l.Name, l.TLS.Mode)
 			}
 		default:
-			return fmt.Errorf("listener %q: неизвестный тип %q", l.Name, l.Type)
+			return fmt.Errorf("listener %q: unknown type %q", l.Name, l.Type)
 		}
 	}
 
 	for i := range c.Router.Groups {
 		g := &c.Router.Groups[i]
 		if g.Name == "" || g.File == "" {
-			return fmt.Errorf("router.groups[%d]: нужны name и file", i)
+			return fmt.Errorf("router.groups[%d]: name and file are required", i)
 		}
 		switch g.Type {
 		case "cidr":
 		case "domain":
 			if g.AutoFetch {
-				return fmt.Errorf("group %q: auto_fetch допустим только для cidr", g.Name)
+				return fmt.Errorf("group %q: auto_fetch is only allowed for cidr", g.Name)
 			}
 		default:
-			return fmt.Errorf("group %q: тип %q не из domain|cidr", g.Name, g.Type)
+			return fmt.Errorf("group %q: type %q must be one of domain|cidr", g.Name, g.Type)
 		}
 		if _, dup := groupNames[g.Name]; dup {
-			return fmt.Errorf("group %q: имя дублируется", g.Name)
+			return fmt.Errorf("group %q: duplicate name", g.Name)
 		}
 		groupNames[g.Name] = true
 	}
 	for i := range c.Router.Rules {
 		r := &c.Router.Rules[i]
 		if r.Name == "" {
-			return fmt.Errorf("router.rules[%d]: нужен name", i)
+			return fmt.Errorf("router.rules[%d]: name is required", i)
 		}
 		switch {
 		case r.Group != "": // new form: group + plugin
 			if _, ok := groupNames[r.Group]; !ok {
-				return fmt.Errorf("rule %q: группа %q не определена", r.Name, r.Group)
+				return fmt.Errorf("rule %q: group %q is not defined", r.Name, r.Group)
 			}
 		case r.File != "": // old form: type+file = implicit group
 			if r.Type != "domain" && r.Type != "cidr" {
-				return fmt.Errorf("rule %q: тип %q не из domain|cidr", r.Name, r.Type)
+				return fmt.Errorf("rule %q: type %q must be one of domain|cidr", r.Name, r.Type)
 			}
 		default:
-			return fmt.Errorf("router.rules[%d] (%q): нужна group или type+file", i, r.Name)
+			return fmt.Errorf("router.rules[%d] (%q): group or type+file is required", i, r.Name)
 		}
 		if _, ok := outputNames[r.Output]; !ok {
-			return fmt.Errorf("rule %q: output %q не определён", r.Name, r.Output)
+			return fmt.Errorf("rule %q: output %q is not defined", r.Name, r.Output)
 		}
 	}
 	return nil

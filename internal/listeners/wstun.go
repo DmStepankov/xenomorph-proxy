@@ -81,7 +81,7 @@ func (w *wstunListener) Run(ctx context.Context) error {
 		}
 		ln = tls.NewListener(ln, &tls.Config{GetCertificate: mgr.GetCertificate})
 	default:
-		return fmt.Errorf("wstun: неизвестный tls.mode %q", w.cfg.TLS.Mode)
+		return fmt.Errorf("wstun: unknown tls.mode %q", w.cfg.TLS.Mode)
 	}
 
 	w.srv = &http.Server{
@@ -107,7 +107,7 @@ func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
 	if len(tok) != len(w.cfg.Secret) ||
 		subtle.ConstantTimeCompare([]byte(tok), []byte(w.cfg.Secret)) != 1 {
 		w.rejected.Add(1)
-		w.log.Infof("wstun: отказ (неверный токен) от %s", req.RemoteAddr)
+		w.log.Infof("wstun: rejected (bad token) from %s", req.RemoteAddr)
 		http.Error(rw, "forbidden", http.StatusForbidden)
 		return
 	}
@@ -145,7 +145,7 @@ func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if !w.cfg.AllowPrivate && checkPrivate(host) {
-		w.replyErr(ws, "цель в приватной сети запрещена")
+		w.replyErr(ws, "private network target forbidden")
 		return
 	}
 
@@ -161,7 +161,7 @@ func (w *wstunListener) handle(rw http.ResponseWriter, req *http.Request) {
 	w.allowed.Add(1)
 	w.conns.Add(1)
 	defer w.allowed.Add(-1)
-	w.log.Infof("wstun: туннель к %s:%d (через %s)", host, port, outName)
+	w.log.Infof("wstun: tunnel to %s:%d (via %s)", host, port, outName)
 	_ = out
 
 	// WS↔TCP relay until either side closes
@@ -186,28 +186,28 @@ func trimLeadSlash(p string) string {
 // ATYP 1=IPv4, 2=domain, 3=IPv6; the first 2 bytes are the BE port.
 func decodeAddrWss(msg []byte) (host string, port int, err error) {
 	if len(msg) < 3 {
-		return "", 0, fmt.Errorf("кадр адреса слишком короткий")
+		return "", 0, fmt.Errorf("address frame too short")
 	}
 	port = int(binary.BigEndian.Uint16(msg[0:2]))
 	atyp, rest := msg[2], msg[3:]
 	switch atyp {
 	case 1:
 		if len(rest) != 4 {
-			return "", 0, fmt.Errorf("IPv4: ожидалось 4 байта")
+			return "", 0, fmt.Errorf("IPv4: expected 4 bytes")
 		}
 		host = net.IP(rest).String()
 	case 2:
 		if len(rest) < 1 || len(rest[1:]) != int(rest[0]) {
-			return "", 0, fmt.Errorf("домен: некорректная длина")
+			return "", 0, fmt.Errorf("domain: invalid length")
 		}
 		host = string(rest[1:])
 	case 3:
 		if len(rest) != 16 {
-			return "", 0, fmt.Errorf("IPv6: ожидалось 16 байт")
+			return "", 0, fmt.Errorf("IPv6: expected 16 bytes")
 		}
 		host = net.IP(rest).String()
 	default:
-		return "", 0, fmt.Errorf("неизвестный ATYP %d", atyp)
+		return "", 0, fmt.Errorf("unknown ATYP %d", atyp)
 	}
 	return host, port, nil
 }

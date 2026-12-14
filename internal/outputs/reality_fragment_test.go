@@ -36,15 +36,15 @@ func newTestVlessWithFragment(t *testing.T, frag config.FragmentConfig) *vlessOu
 func TestFragmentDefaults(t *testing.T) {
 	v := newTestVlessWithFragment(t, config.FragmentConfig{})
 	if v.rc.FragmentSize != defaultFragmentSize {
-		t.Errorf("FragmentSize = %d, хочу дефолт %d", v.rc.FragmentSize, defaultFragmentSize)
+		t.Errorf("FragmentSize = %d, want default %d", v.rc.FragmentSize, defaultFragmentSize)
 	}
 	if v.rc.FragmentDelay != defaultFragmentDelay {
-		t.Errorf("FragmentDelay = %v, хочу дефолт %v", v.rc.FragmentDelay, defaultFragmentDelay)
+		t.Errorf("FragmentDelay = %v, want default %v", v.rc.FragmentDelay, defaultFragmentDelay)
 	}
 	// Explicit zero/negative also yields the default (normalization).
 	v0 := newTestVlessWithFragment(t, config.FragmentConfig{Size: 0, Delay: -1 * time.Second})
 	if v0.rc.FragmentSize != defaultFragmentSize || v0.rc.FragmentDelay != defaultFragmentDelay {
-		t.Errorf("нормализация нулей: size=%d delay=%v, хочу %d/%v",
+		t.Errorf("zero normalization: size=%d delay=%v, want %d/%v",
 			v0.rc.FragmentSize, v0.rc.FragmentDelay, defaultFragmentSize, defaultFragmentDelay)
 	}
 }
@@ -53,7 +53,7 @@ func TestFragmentDefaults(t *testing.T) {
 func TestFragmentCustom(t *testing.T) {
 	v := newTestVlessWithFragment(t, config.FragmentConfig{Size: 100, Delay: time.Millisecond})
 	if v.rc.FragmentSize != 100 || v.rc.FragmentDelay != time.Millisecond {
-		t.Errorf("кастомные параметры потеряны: size=%d delay=%v", v.rc.FragmentSize, v.rc.FragmentDelay)
+		t.Errorf("custom parameters lost: size=%d delay=%v", v.rc.FragmentSize, v.rc.FragmentDelay)
 	}
 }
 
@@ -81,15 +81,15 @@ func TestFragmentFirstWriteSegments(t *testing.T) {
 	payload := make([]byte, 350) // 4 chunks: 100+100+100+50 → 3 pauses
 	start := time.Now()
 	if n, err := fw.Write(payload); err != nil || n != len(payload) {
-		t.Fatalf("Write = %d, %v; хочу %d, nil", n, err, len(payload))
+		t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(payload))
 	}
 	elapsed := time.Since(start)
 
 	if under.writes != 4 {
-		t.Errorf("под-записей = %d, хочу 4 (350B куском по 100)", under.writes)
+		t.Errorf("under-writes = %d, want 4 (350B in chunks of 100)", under.writes)
 	}
 	if min := 3 * 10 * time.Millisecond; elapsed < min {
-		t.Errorf("elapsed = %v, хочу ≥ %v (3 паузы по 10ms)", elapsed, min)
+		t.Errorf("elapsed = %v, want ≥ %v (3 pauses of 10ms)", elapsed, min)
 	}
 
 	// Subsequent writes must NOT be fragmented (splitDone).
@@ -98,7 +98,7 @@ func TestFragmentFirstWriteSegments(t *testing.T) {
 		t.Fatal(err)
 	}
 	if under.writes != before+1 {
-		t.Errorf("второй recording дробиться не должен: +%d записей", under.writes-before)
+		t.Errorf("second recording must not be fragmented: +%d writes", under.writes-before)
 	}
 }
 
@@ -114,13 +114,13 @@ func TestFragmentFirstWriteDefaultBehavior(t *testing.T) {
 	payload := make([]byte, 600) // 3 chunks: 256+256+88 → 2 pauses
 	start := time.Now()
 	if n, err := fw.Write(payload); err != nil || n != len(payload) {
-		t.Fatalf("Write = %d, %v; хочу %d, nil", n, err, len(payload))
+		t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(payload))
 	}
 
 	if under.writes != 3 {
-		t.Errorf("под-записей = %d, хочу 3 (600B куском по 256)", under.writes)
+		t.Errorf("under-writes = %d, want 3 (600B in chunks of 256)", under.writes)
 	}
 	if min := 2 * defaultFragmentDelay; time.Since(start) < min {
-		t.Errorf("паузы не соблюдаются: elapsed < %v", min)
+		t.Errorf("pauses not respected: elapsed < %v", min)
 	}
 }

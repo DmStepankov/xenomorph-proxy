@@ -52,7 +52,7 @@ func newBearer(cfg config.OutputConfig, log *logx.Logger) (*bearerOutput, error)
 		tokenFile:    cfg.TokenFile,
 	}
 	if b.tokenCommand == "" && b.tokenEnv == "" && b.tokenFile == "" {
-		return nil, fmt.Errorf("не задан источник токена (token_command/token_env/token_file)")
+		return nil, fmt.Errorf("no token source is set (token_command/token_env/token_file)")
 	}
 	return b, nil
 }
@@ -82,7 +82,7 @@ func (b *bearerOutput) loadToken(force bool) (string, error) {
 		token = strings.TrimSpace(string(data))
 	}
 	if token == "" {
-		return "", fmt.Errorf("токен пуст")
+		return "", fmt.Errorf("token is empty")
 	}
 	b.cachedToken.Store(tokenCache{val: token, valid: time.Now().Add(60 * time.Second)})
 	return token, nil
@@ -166,7 +166,7 @@ func (b *bearerOutput) dialOnce(ctx context.Context, network, addr string, force
 
 	if !strings.Contains(statusLine, " 200") {
 		pconn.Close()
-		return nil, fmt.Errorf("upstream ответил %s", strings.TrimSpace(statusLine))
+		return nil, fmt.Errorf("upstream responded %s", strings.TrimSpace(statusLine))
 	}
 	b.log.Debugf("CONNECT %s: OK (token %s…)", addr, fingerprintToken(token)[:8])
 

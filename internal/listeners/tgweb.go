@@ -83,7 +83,7 @@ func newTGWeb(cfg config.ListenerConfig, root *logx.Root, mtgRef func() Listener
 	log := root.Named("tgweb." + cfg.Name)
 	secret, err := hex.DecodeString(strings.ToLower(cfg.WebSecret))
 	if err != nil || len(secret) != 16 {
-		return nil, fmt.Errorf("tgweb web_secret: ожидался hex из 32 символов (16 байт)")
+		return nil, fmt.Errorf("tgweb web_secret: expected hex of 32 characters (16 bytes)")
 	}
 	host := strings.ToLower(strings.TrimSpace(cfg.Hostname))
 	l := &tgwebListener{
@@ -151,8 +151,8 @@ func (t *tgwebListener) Run(ctx context.Context) error {
 	if tlsCfg != nil {
 		ln = tls.NewListener(ln, tlsCfg)
 	}
-	t.log.Infof("Telegram WEB proxy слушает %s (host=%s, tls=%s)", t.cfg.Listen, t.host, t.cfg.TLS.Mode)
-	t.log.Infof("ссылка клиента: %s", t.ClientLink())
+	t.log.Infof("Telegram WEB proxy listening on %s (host=%s, tls=%s)", t.cfg.Listen, t.host, t.cfg.TLS.Mode)
+	t.log.Infof("client link: %s", t.ClientLink())
 
 	h := &http.Server{Handler: http.HandlerFunc(t.serveHTTP)}
 	go func() {
@@ -685,24 +685,24 @@ func parseFrames(data []byte) ([]sharedFrame, error) {
 	off := 0
 	for off < len(data) {
 		if len(data)-off < 8 {
-			return nil, fmt.Errorf("кадр: неполный заголовок")
+			return nil, fmt.Errorf("frame: incomplete header")
 		}
 		typ := data[off]
 		id := uint32(data[off+1])<<16 | uint32(data[off+2])<<8 | uint32(data[off+3])
 		l := int(data[off+4])<<24 | int(data[off+5])<<16 | int(data[off+6])<<8 | int(data[off+7])
 		off += 8
 		if l > maxFramePayload {
-			return nil, fmt.Errorf("кадр: слишком длинный payload %d", l)
+			return nil, fmt.Errorf("frame: payload too long %d", l)
 		}
 		if len(data)-off < l {
-			return nil, fmt.Errorf("кадр: неполный payload")
+			return nil, fmt.Errorf("frame: incomplete payload")
 		}
 		payload := data[off : off+l]
 		off += l
 		out = append(out, sharedFrame{typ: typ, id: id, payload: payload})
 	}
 	if len(out) == 0 {
-		return nil, fmt.Errorf("кадр: пустая партия")
+		return nil, fmt.Errorf("frame: empty batch")
 	}
 	return out, nil
 }

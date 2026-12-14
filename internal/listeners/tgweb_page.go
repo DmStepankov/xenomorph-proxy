@@ -73,14 +73,14 @@ const bootstrap=__BOOTSTRAP__;
 const androidNonce=/^#android=([A-Za-z0-9_-]{43})$/.exec(location.hash)?.[1]||'';
 history.replaceState(null,'',location.pathname);
 
-let boundary=null;            // {post(value)} — нативный или MessagePort
+let boundary=null;            // {post(value)} — native or MessagePort
 let ws=null,sessionToken='';
-const streams=new Map();      // id -> {pipe} (вторая сторона отдана приложению)
+const streams=new Map();      // id -> {pipe} (the other end is handed to the app)
 
 const post=(value)=>{ if(boundary) boundary.post(value); };
 const status=(state)=>{ post({t:'status',state}); };
 
-// --- кадры ---
+// --- frames ---
 function encodeFrame(typ,id,payload){
  const out=new Uint8Array(8+payload.length);
  out[0]=typ; out[1]=id>>16&255; out[2]=id>>8&255; out[3]=id&255;
@@ -104,28 +104,28 @@ function parseFrames(buffer){
  return out;
 }
 
-// --- приложение -> relay ---
+// --- app -> relay ---
 function handleFromApp(value){
- // value: либо партия кадров (ArrayBuffer/Uint8Array), либо управляющий объект
+ // value: either a batch of frames (ArrayBuffer/Uint8Array) or a control object
  if(value instanceof ArrayBuffer||ArrayBuffer.isView(value)){
   if(ws&&ws.readyState===WebSocket.OPEN) ws.send(value);
   return;
  }
- // строковые/объектные сообщения игнорируем
+ // string/object messages are ignored
 }
 
-// --- relay -> приложение ---
+// --- relay -> app ---
 function toApp(frames){
  for(const f of frames){
-  if(f.typ===0x02){ post(f.payload.slice().buffer); }        // DATA -> сырые байты
-  else if(f.typ===0x03){ /* CLOSE: приложение видит разрыв по каналу */ }
-  // WINDOW/PING приходят партиями — обрабатываются ниже при необходимости
+  if(f.typ===0x02){ post(f.payload.slice().buffer); }        // DATA -> raw bytes
+  else if(f.typ===0x03){ /* CLOSE: the app sees the disconnect via the channel */ }
+  // WINDOW/PING arrive in batches — handled below when needed
  }
 }
 
 async function start(){
  status('connecting');
- // 1. сессия
+ // 1. session
  const hello=new Uint8Array([0x10,0,0,0,0, 0,0,0, 0x01]); // HELLO, stream 0, payload 01
  let resp;
  try{
@@ -138,7 +138,7 @@ async function start(){
  sessionToken=resp.headers.get('X-Session-Token');
  if(!sessionToken){ status('failed'); return; }
 
- // 2. websocket-носитель
+ // 2. websocket carrier
  try{
   ws=new WebSocket('wss://'+location.host+'/api/v1/ws',['tproxy-v1.'+sessionToken]);
  }catch(e){ status('failed'); return; }
@@ -149,11 +149,11 @@ async function start(){
  ws.onclose=()=>{ if(opened){ status('reconnecting'); setTimeout(()=>location.reload(),1000); } };
  ws.onmessage=(ev)=>{
   if(!(ev.data instanceof ArrayBuffer)) return;
-  try{ toApp(parseFrames(ev.data)); }catch(e){ /* некритично */ }
+  try{ toApp(parseFrames(ev.data)); }catch(e){ /* non-critical */ }
  };
 }
 
-// --- boundary: нативный WebView (TelegramWebProxy) ---
+// --- boundary: native WebView (TelegramWebProxy) ---
 function activateAndroid(){
  boundary={post:(value)=>{ if(typeof value==='string') androidBridge.postMessage(value);
    else if(value instanceof ArrayBuffer||ArrayBuffer.isView(value)) androidBridge.postMessage(value);
@@ -170,7 +170,7 @@ Object.defineProperty(window,'TelegramWebProxy',{
  get(){ return androidBridge; }
 });
 
-// --- boundary: loopback-родитель (MessagePort) ---
+// --- boundary: loopback parent (MessagePort) ---
 window.addEventListener('message',(event)=>{
  if(boundary||androidBridge) return;
  if(event.origin!=='https://'+location.host&&!/^http:\/\/127\.0\.0\.1:\d+$/.test(event.origin)) return;

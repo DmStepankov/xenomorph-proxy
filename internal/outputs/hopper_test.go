@@ -83,10 +83,10 @@ func TestTopLevelPreferred(t *testing.T) {
 		now = now.Add(11 * time.Second) // next slot
 	}
 	if c1.Load() != 0 {
-		t.Errorf("нижний уровень выбирался %d раз при живом верхнем", c1.Load())
+		t.Errorf("the lower level was chosen %d times while the top one was alive", c1.Load())
 	}
 	if c0.Load() == 0 {
-		t.Fatal("верхний уровень не использовался")
+		t.Fatal("the top level was not used")
 	}
 }
 
@@ -105,7 +105,7 @@ func TestDegradeAndRecover(t *testing.T) {
 	// dark phase: the top level dies
 	f0.Store(true)
 	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
-		t.Fatalf("деградация на нижний уровень: %v", err)
+		t.Fatalf("degradation to the lower level: %v", err)
 	}
 
 	// the background probe confirmed the top level is alive
@@ -116,11 +116,11 @@ func TestDegradeAndRecover(t *testing.T) {
 	now = base.Add(11 * time.Second)
 	conn, err := h.DialContext(context.Background(), "tcp", "example.com:80")
 	if err != nil {
-		t.Fatalf("возврат наверх: %v", err)
+		t.Fatalf("return to the top: %v", err)
 	}
 	conn.Close()
 	if h.lastChoice != 0 {
-		t.Fatalf("после возврата активен фронт %d, ожидался 0 (верхний уровень)", h.lastChoice)
+		t.Fatalf("after return, front %d is active, expected 0 (top level)", h.lastChoice)
 	}
 }
 
@@ -142,10 +142,10 @@ func TestCascadeThreeLevels(t *testing.T) {
 	f0.Store(true)
 	f1.Store(true)
 	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
-		t.Fatalf("каскад до l2: %v", err)
+		t.Fatalf("cascade down to l2: %v", err)
 	}
 	if h.lastChoice != 2 {
-		t.Fatalf("активен фронт %d, ожидался 2 (последний живой уровень)", h.lastChoice)
+		t.Fatalf("front %d is active, expected 2 (last alive level)", h.lastChoice)
 	}
 
 	// l0 comes back alive → return to the top via the probe
@@ -153,10 +153,10 @@ func TestCascadeThreeLevels(t *testing.T) {
 	h.probeFronts()
 	now = now.Add(11 * time.Second)
 	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
-		t.Fatalf("возврат на верхний: %v", err)
+		t.Fatalf("return to the top: %v", err)
 	}
 	if h.lastChoice != 0 {
-		t.Fatalf("после возврата активен фронт %d, ожидался 0", h.lastChoice)
+		t.Fatalf("after return, front %d is active, expected 0", h.lastChoice)
 	}
 
 	// a disabled top level → the level is skipped right away; move the time
@@ -168,10 +168,10 @@ func TestCascadeThreeLevels(t *testing.T) {
 		return c, nil
 	}
 	if _, err := h.DialContext(context.Background(), "tcp", "example.com:80"); err != nil {
-		t.Fatalf("dial после disabled: %v", err)
+		t.Fatalf("dial after disabled: %v", err)
 	}
 	if h.lastChoice != 1 {
-		t.Fatalf("активен фронт %d, ожидался 1 (уровень 0 выведен)", h.lastChoice)
+		t.Fatalf("front %d is active, expected 1 (level 0 is out)", h.lastChoice)
 	}
 	_ = io.Discard
 	_ = strings.TrimSpace

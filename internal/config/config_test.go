@@ -34,22 +34,22 @@ func TestValidateAdmin(t *testing.T) {
 		admin   AdminConfig
 		wantErr string
 	}{
-		{"выключена", AdminConfig{}, ""},
-		{"loopback без токена", AdminConfig{Listen: "127.0.0.1:31780"}, ""},
-		{"loopback с токеном", AdminConfig{Listen: "127.0.0.1:31780", Token: long}, ""},
-		{"0.0.0.0 без токена", AdminConfig{Listen: "0.0.0.0:31780"}, "admin.token"},
-		{"пустой хост без токена", AdminConfig{Listen: ":31780"}, "admin.token"},
-		{"публичный с коротким токеном", AdminConfig{Listen: "0.0.0.0:31780", Token: "short"}, "слишком короткий"},
-		{"публичный с токеном", AdminConfig{Listen: "0.0.0.0:31780", Token: long}, ""},
+		{"disabled", AdminConfig{}, ""},
+		{"loopback without token", AdminConfig{Listen: "127.0.0.1:31780"}, ""},
+		{"loopback with token", AdminConfig{Listen: "127.0.0.1:31780", Token: long}, ""},
+		{"0.0.0.0 without token", AdminConfig{Listen: "0.0.0.0:31780"}, "admin.token"},
+		{"empty host without token", AdminConfig{Listen: ":31780"}, "admin.token"},
+		{"public with short token", AdminConfig{Listen: "0.0.0.0:31780", Token: "short"}, "too short"},
+		{"public with token", AdminConfig{Listen: "0.0.0.0:31780", Token: long}, ""},
 	}
 	for _, tc := range cases {
 		c := &Config{Admin: tc.admin}
 		err := c.validateAdmin()
 		switch {
 		case tc.wantErr == "" && err != nil:
-			t.Errorf("%s: неожиданная ошибка: %v", tc.name, err)
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
 		case tc.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tc.wantErr)):
-			t.Errorf("%s: ошибка %v, ожидалась с %q", tc.name, err, tc.wantErr)
+			t.Errorf("%s: error %v, expected to contain %q", tc.name, err, tc.wantErr)
 		}
 	}
 }

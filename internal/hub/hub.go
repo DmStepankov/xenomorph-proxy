@@ -70,7 +70,7 @@ func New(cfgPath string) (*Hub, error) {
 	if err != nil {
 		return nil, err
 	}
-	root.Named("hub").Infof("xenomorph-proxy v.%s стартует, конфиг: %s", version, cfgPath)
+	root.Named("hub").Infof("xenomorph-proxy v.%s starting, config: %s", version, cfgPath)
 
 	h := &Hub{
 		cfg:       cfg,
@@ -87,7 +87,7 @@ func New(cfgPath string) (*Hub, error) {
 	}
 	def, ok := h.outputs[cfg.Router.Default]
 	if !ok {
-		return nil, fmt.Errorf("router.default: output %q не определён", cfg.Router.Default)
+		return nil, fmt.Errorf("router.default: output %q is not defined", cfg.Router.Default)
 	}
 
 	h.router = router.New(def)
@@ -122,7 +122,7 @@ func New(cfgPath string) (*Hub, error) {
 				return target
 			}
 			// no mtproto found — the relay won't work
-			h.root.Named("tgweb."+lc.Name).Errorf("mtproto-слушатель %q не найден", lc.MTProto)
+			h.root.Named("tgweb."+lc.Name).Errorf("mtproto listener %q not found", lc.MTProto)
 			return nil
 		}
 		l, err := listeners.NewTGWeb(lc, root, ref)
@@ -164,7 +164,7 @@ func (h *Hub) Listeners() []listeners.Listener { return h.listeners }
 func (h *Hub) SetOutputEnabled(name string, on bool) error {
 	out, ok := h.outputs[name]
 	if !ok {
-		return fmt.Errorf("output %q не найден", name)
+		return fmt.Errorf("output %q not found", name)
 	}
 	if eo, ok := out.(*outputs.EnabledOutput); ok {
 		if eo.Enabled() == on {
@@ -183,9 +183,9 @@ func (h *Hub) SetOutputEnabled(name string, on bool) error {
 		return err
 	}
 	if on {
-		h.root.Named("out." + name).Infof("плагин введён в эксплуатацию")
+		h.root.Named("out." + name).Infof("plugin enabled")
 	} else {
-		h.root.Named("out." + name).Infof("плагин выведен из эксплуатации (его группы — 502)")
+		h.root.Named("out." + name).Infof("plugin disabled (its groups return 502)")
 	}
 	return nil
 }
@@ -206,7 +206,7 @@ func (h *Hub) IsOutputEnabled(name string) bool {
 // atomic table rebuild, the state lives in config.yaml.
 func (h *Hub) UpdateRuleOutput(name, output string) error {
 	if _, ok := h.outputs[output]; !ok {
-		return fmt.Errorf("output %q не определён", output)
+		return fmt.Errorf("output %q is not defined", output)
 	}
 	found := false
 	for i := range h.cfg.Router.Rules {
@@ -217,7 +217,7 @@ func (h *Hub) UpdateRuleOutput(name, output string) error {
 		}
 	}
 	if !found {
-		return fmt.Errorf("правило %q не найдено", name)
+		return fmt.Errorf("rule %q not found", name)
 	}
 	if err := h.saveConfigYaml(); err != nil {
 		return err
@@ -228,7 +228,7 @@ func (h *Hub) UpdateRuleOutput(name, output string) error {
 // UpdateDefaultOutput — changing the default output at runtime (UI dropdown).
 func (h *Hub) UpdateDefaultOutput(output string) error {
 	if _, ok := h.outputs[output]; !ok {
-		return fmt.Errorf("output %q не определён", output)
+		return fmt.Errorf("output %q is not defined", output)
 	}
 	h.cfg.Router.Default = output
 	if err := h.saveConfigYaml(); err != nil {
@@ -257,7 +257,7 @@ func (h *Hub) SaveRuleFile(name, content string) error {
 		}
 	}
 	if target == "" {
-		return fmt.Errorf("правило/группа %q не найдены", name)
+		return fmt.Errorf("rule/group %q not found", name)
 	}
 	path := h.resolvePath(target)
 	tmp := path + ".tmp"
@@ -289,10 +289,10 @@ func (h *Hub) ReloadOutput(name string) error {
 		if err := h.reloadRules(); err != nil {
 			return err
 		}
-		h.root.Named("out." + name).Infof("плагин перезапущен")
+		h.root.Named("out." + name).Infof("plugin restarted")
 		return nil
 	}
-	return fmt.Errorf("output %q не найден", name)
+	return fmt.Errorf("output %q not found", name)
 }
 
 // OutputYAML returns the current plugin config as YAML (editor in the UI).
@@ -303,7 +303,7 @@ func (h *Hub) OutputYAML(name string) (string, error) {
 			return string(data), err
 		}
 	}
-	return "", fmt.Errorf("output %q не найден", name)
+	return "", fmt.Errorf("output %q not found", name)
 }
 
 // UpdateOutput applies a YAML fragment of the plugin config: validation by
@@ -348,7 +348,7 @@ func (h *Hub) saveConfigYaml() error {
 // (systemd Restart=always / launchd KeepAlive) brings the process back up.
 // Without a supervisor the process simply exits.
 func (h *Hub) RestartService() {
-	h.root.Named("hub").Infof("перезапуск сервиса по запросу из админки")
+	h.root.Named("hub").Infof("service restart requested from the admin panel")
 	go func() {
 		time.Sleep(300 * time.Millisecond)
 		os.Exit(0)
@@ -384,7 +384,7 @@ func (h *Hub) reloadRules() error {
 		group := groups[rc.Name]
 		out := h.outputs[rc.Output]
 		if out == nil {
-			return fmt.Errorf("правило %q: output %q не определён", rc.Name, rc.Output)
+			return fmt.Errorf("rule %q: output %q is not defined", rc.Name, rc.Output)
 		}
 		rule := &router.Rule{
 			Name: rc.Name, File: group.file, Domains: group.domains,
@@ -392,7 +392,7 @@ func (h *Hub) reloadRules() error {
 		}
 		h.ruleFiles[group.file] = true
 		rules = append(rules, rule)
-		log.Infof("правило %q: группа %q (%s) -> %s", rc.Name, rc.Group, ruleSummary(rule), rc.Output)
+		log.Infof("rule %q: group %q (%s) -> %s", rc.Name, rc.Group, ruleSummary(rule), rc.Output)
 	}
 
 	h.router.SetRules(rules, h.outputs[h.cfg.Router.Default])
@@ -417,21 +417,21 @@ func (h *Hub) loadGroups() (map[string]compiledGroup, error) {
 	for i := range h.cfg.Router.Groups {
 		gc := h.cfg.Router.Groups[i]
 		if _, dup := out[gc.Name]; dup {
-			return nil, fmt.Errorf("группа %q объявлена дважды", gc.Name)
+			return nil, fmt.Errorf("group %q declared twice", gc.Name)
 		}
 		path := h.resolvePath(gc.File)
 		if gc.AutoFetch && gc.Type == "cidr" && h.cfg.Router.TelegramCIDRURL != "" {
 			if _, err := os.Stat(path); os.IsNotExist(err) {
-				log.Infof("файл группы %q отсутствует — источник telegram_cidr загружает %s", gc.Name, h.cfg.Router.TelegramCIDRURL)
+				log.Infof("group file %q missing — the telegram_cidr source downloads %s", gc.Name, h.cfg.Router.TelegramCIDRURL)
 				if err := fetchToFile(h.cfg.Router.TelegramCIDRURL, path); err != nil {
-					log.Errorf("источник telegram_cidr: %v — группа стартует пустой, докачка по тикеру", err)
+					log.Errorf("telegram_cidr source: %v — the group starts empty, backfill via the ticker", err)
 				}
 			}
 		}
 		g, err := compileGroup(gc.Name, gc.Type, path)
 		if err != nil {
 			if os.IsNotExist(err) {
-				log.Warnf("файл группы %q не найден — группа пустая", path)
+				log.Warnf("group file %q not found — the group is empty", path)
 				g = compiledGroup{typ: gc.Type, file: path, domains: map[string]struct{}{}}
 			} else {
 				return nil, err
@@ -445,7 +445,7 @@ func (h *Hub) loadGroups() (map[string]compiledGroup, error) {
 		rc := h.cfg.Router.Rules[i]
 		if rc.Group != "" {
 			if _, ok := out[rc.Group]; !ok {
-				return nil, fmt.Errorf("правило %q: группа %q не определена", rc.Name, rc.Group)
+				return nil, fmt.Errorf("rule %q: group %q is not defined", rc.Name, rc.Group)
 			}
 			continue
 		}
@@ -455,7 +455,7 @@ func (h *Hub) loadGroups() (map[string]compiledGroup, error) {
 		g, err := compileGroup(rc.Name, rc.Type, h.resolvePath(rc.File))
 		if err != nil {
 			if os.IsNotExist(err) {
-				log.Warnf("файл правила %q не найден — правило пустое", rc.File)
+				log.Warnf("rule file %q not found — the rule is empty", rc.File)
 				g = compiledGroup{typ: rc.Type, file: h.resolvePath(rc.File), domains: map[string]struct{}{}}
 			} else {
 				return nil, err
@@ -497,7 +497,7 @@ func compileGroup(name, typ, path string) (compiledGroup, error) {
 			}
 			g.cidrs = append(g.cidrs, p)
 		default:
-			return compiledGroup{}, fmt.Errorf("группа %q: тип %q не из domain|cidr", name, typ)
+			return compiledGroup{}, fmt.Errorf("group %q: type %q is not one of domain|cidr", name, typ)
 		}
 	}
 	return g, nil
@@ -529,7 +529,7 @@ func (h *Hub) checkTelegramList(rules []*router.Rule) {
 		}
 	}
 	if len(gaps) > 0 {
-		h.root.Named("router").Warnf("CIDR-список телеграма неполон (нет в cidr.txt): %s — добавьте в файл правила",
+		h.root.Named("router").Warnf("telegram CIDR list incomplete (missing from cidr.txt): %s — add it to the rule file",
 			strings.Join(gaps, ", "))
 	}
 	h.tgGaps.Store(gaps)
@@ -546,7 +546,7 @@ func (h *Hub) TelegramGaps() []string {
 func ruleSummary(r *router.Rule) string {
 	switch {
 	case len(r.Domains) > 0:
-		return fmt.Sprintf("%d доменов -> %s", len(r.Domains), r.Output.Name())
+		return fmt.Sprintf("%d domains -> %s", len(r.Domains), r.Output.Name())
 	default:
 		return fmt.Sprintf("%d CIDR -> %s", len(r.CIDRs), r.Output.Name())
 	}
@@ -617,7 +617,7 @@ func (h *Hub) Watch(ctx context.Context) {
 				}
 			}
 			if changed {
-				h.root.Named("router").Infof("изменение файлов правил — перезагрузка")
+				h.root.Named("router").Infof("rule files changed — reloading")
 				if err := h.reloadRules(); err != nil {
 					h.root.Named("router").Errorf("hot-reload: %v", err)
 				}
@@ -628,7 +628,7 @@ func (h *Hub) Watch(ctx context.Context) {
 				rc := h.cfg.Router.Rules[i]
 				if rc.AutoFetch && h.cfg.Router.TelegramCIDRURL != "" {
 					if err := fetchToFile(h.cfg.Router.TelegramCIDRURL, h.resolvePath(rc.File)); err != nil {
-						h.root.Named("router").Errorf("обновление CIDR: %v", err)
+						h.root.Named("router").Errorf("CIDR update: %v", err)
 					} else {
 						_ = h.reloadRules()
 					}
@@ -649,7 +649,7 @@ func (h *Hub) Run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			if err := l.Run(ctx); err != nil {
-				log.Errorf("слушатель %s (%s): %v", l.Name(), l.Addr(), err)
+				log.Errorf("listener %s (%s): %v", l.Name(), l.Addr(), err)
 			}
 		}()
 	}
@@ -659,10 +659,10 @@ func (h *Hub) Run(ctx context.Context) error {
 		go func() {
 			defer wg.Done()
 			if err := h.adminSrv.Run(ctx); err != nil && err != http.ErrServerClosed {
-				log.Errorf("админка: %v", err)
+				log.Errorf("admin panel: %v", err)
 			}
 		}()
-		log.Infof("админка: http://%s", h.cfg.Admin.Listen)
+		log.Infof("admin panel: http://%s", h.cfg.Admin.Listen)
 	}
 
 	wg.Add(1)
@@ -671,8 +671,8 @@ func (h *Hub) Run(ctx context.Context) error {
 		h.Watch(ctx)
 	}()
 
-	log.Infof("proxy hub запущен: %d слушателей, %d выходных плагинов", len(h.listeners), len(h.outputs))
+	log.Infof("proxy hub started: %d listeners, %d output plugins", len(h.listeners), len(h.outputs))
 	<-ctx.Done()
-	log.Infof("завершение работы…")
+	log.Infof("shutting down…")
 	return nil
 }

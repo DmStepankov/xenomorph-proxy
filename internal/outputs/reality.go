@@ -102,18 +102,18 @@ func parseRealityConfig(publicKeyB64, shortIDHex, serverName, fingerprint string
 		// also accept standard padding
 		pub, err = base64.StdEncoding.DecodeString(publicKeyB64)
 		if err != nil {
-			return nil, fmt.Errorf("public_key: неверный base64: %w", err)
+			return nil, fmt.Errorf("public_key: invalid base64: %w", err)
 		}
 	}
 	if len(pub) != 32 {
-		return nil, fmt.Errorf("public_key: ожидалось 32 байта, получено %d", len(pub))
+		return nil, fmt.Errorf("public_key: expected 32 bytes, got %d", len(pub))
 	}
 	sid, err := decodeHex(shortIDHex)
 	if err != nil {
 		return nil, fmt.Errorf("short_id: %w", err)
 	}
 	if len(sid) > 8 {
-		return nil, fmt.Errorf("short_id: максимум 8 байт, получено %d", len(sid))
+		return nil, fmt.Errorf("short_id: maximum 8 bytes, got %d", len(sid))
 	}
 	return &realityConfig{
 		PublicKey:   pub,
@@ -153,7 +153,7 @@ func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) 
 		SessionTicketsDisabled: true,
 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
 			if len(rawCerts) == 0 {
-				return fmt.Errorf("reality: пустая цепочка сертификатов")
+				return fmt.Errorf("reality: empty certificate chain")
 			}
 			cert, err := x509.ParseCertificate(rawCerts[0])
 			if err != nil {
@@ -198,7 +198,7 @@ func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) 
 		ecdhe = uconn.HandshakeState.State13.KeyShareKeys.MlkemEcdhe
 	}
 	if ecdhe == nil {
-		return nil, fmt.Errorf("reality: отпечаток %q не содержит TLS 1.3 key share", rc.Fingerprint)
+		return nil, fmt.Errorf("reality: fingerprint %q does not contain a TLS 1.3 key share", rc.Fingerprint)
 	}
 	shared, err := ecdhe.ECDH(serverPub)
 	if err != nil {
@@ -224,7 +224,7 @@ func realityHandshake(ctx context.Context, rawConn net.Conn, rc *realityConfig) 
 		return nil, fmt.Errorf("reality: handshake: %w", err)
 	}
 	if !verified {
-		return nil, fmt.Errorf("reality: получен настоящий сертификат цели (MITM/редирект/неверный public_key)")
+		return nil, fmt.Errorf("reality: got the target's genuine certificate (MITM/redirect/wrong public_key)")
 	}
 	return uconn, nil
 }

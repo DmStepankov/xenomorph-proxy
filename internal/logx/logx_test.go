@@ -43,10 +43,10 @@ func TestRotationBySize(t *testing.T) {
 		}
 	}
 	if gz < 2 {
-		t.Errorf("gzip-архивов: %d, ожидалось ≥ 2 (ротация не сработала)", gz)
+		t.Errorf("gzip archives: %d, want >= 2 (rotation did not work)", gz)
 	}
 	if activeSize > 1100*1024 {
-		t.Errorf("активный файл %d байт — ротация не держит размер", activeSize)
+		t.Errorf("active file is %d bytes — rotation does not cap size", activeSize)
 	}
 }
 
@@ -67,7 +67,7 @@ func TestRotationKeepCap(t *testing.T) {
 		}
 	}
 	if gz > 2 {
-		t.Errorf("архивов: %d, потолок keep=2 превышен", gz)
+		t.Errorf("archives: %d, keep=2 ceiling exceeded", gz)
 	}
 }
 
@@ -84,20 +84,20 @@ func TestRotationDefaultsAndRing(t *testing.T) {
 
 	writeLines(r, 60000) // ~6MB < the default 10MB — there may be no rotation
 	if got := len(r.Snapshot(10)); got == 0 {
-		t.Fatal("кольцо пустое после ротаций")
+		t.Fatal("ring is empty after rotations")
 	}
 	select {
 	case l := <-sub:
 		if l.Message == "" {
-			t.Fatal("пустая строка из SSE")
+			t.Fatal("empty line from SSE")
 		}
 	default:
-		t.Fatal("SSE не получил записей")
+		t.Fatal("SSE received no records")
 	}
 	// default rotation size = 10MB: file is smaller — no rotation happened
 	entries, _ := os.ReadDir(dir)
 	if gz := countGz(entries); gz != 0 {
-		t.Errorf("при 6МБ и дефолте 10МБ ротаций быть не должно, архивов: %d", gz)
+		t.Errorf("at 6MB with 10MB default there must be no rotation, archives: %d", gz)
 	}
 }
 

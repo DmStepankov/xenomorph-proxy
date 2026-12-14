@@ -30,7 +30,7 @@ func (s *socks5Listener) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.log.Infof("SOCKS5 слушает %s", s.cfg.Listen)
+	s.log.Infof("SOCKS5 listening on %s", s.cfg.Listen)
 	s.up.Store(true)
 	defer s.up.Store(false)
 	serveLoop(ctx, ln, s.log, s.handle)

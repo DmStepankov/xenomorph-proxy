@@ -83,11 +83,11 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 		if err != nil {
 			switch {
 			case websocket.IsCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway):
-				c.log.Debugf("wss %q: закрыто штатно", c.name)
+				c.log.Debugf("wss %q: closed gracefully", c.name)
 			case errors.Is(err, net.ErrClosed):
-				c.log.Debugf("wss %q: соединение закрыто (утилизация)", c.name)
+				c.log.Debugf("wss %q: connection closed (recycling)", c.name)
 			case isTimeout(err):
-				c.log.Debugf("wss %q: idle-таймаут (пул браузера)", c.name)
+				c.log.Debugf("wss %q: idle timeout (browser pool)", c.name)
 			default:
 				c.log.Errorf("wss %q: read: %v", c.name, err)
 			}
@@ -106,7 +106,7 @@ func (c *wsNetConn) Read(p []byte) (int, error) {
 			}
 			// the first frame may be a server error frame
 			if text, isErr := isErrFrame(data); isErr {
-				return 0, fmt.Errorf("wss %q: сервер: %s", c.name, text)
+				return 0, fmt.Errorf("wss %q: server: %s", c.name, text)
 			}
 			c.rbuf = data
 			n := copy(p, c.rbuf)

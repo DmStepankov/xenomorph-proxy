@@ -43,7 +43,7 @@ func TestMatchDomain(t *testing.T) {
 	}
 	for _, c := range cases {
 		if got := MatchDomain(c.host, domains); got != c.want {
-			t.Errorf("MatchDomain(%q) = %v, хочу %v", c.host, got, c.want)
+			t.Errorf("MatchDomain(%q) = %v, want %v", c.host, got, c.want)
 		}
 	}
 }
@@ -71,7 +71,7 @@ func TestMatchCIDR(t *testing.T) {
 	for _, c := range cases {
 		ip := net.ParseIP(c.ip)
 		if got := MatchCIDR(ip, prefixes); got != c.want {
-			t.Errorf("MatchCIDR(%s) = %v, хочу %v", c.ip, got, c.want)
+			t.Errorf("MatchCIDR(%s) = %v, want %v", c.ip, got, c.want)
 		}
 	}
 }
@@ -90,19 +90,19 @@ func TestResolve(t *testing.T) {
 
 	// domain → xray
 	if got := r.Resolve("www.youtube.com", nil); got.Name() != "xray" {
-		t.Errorf("домен: %s, хочу xray", got.Name())
+		t.Errorf("domain: %s, want xray", got.Name())
 	}
 	// IP within the range → awg
 	if got := r.Resolve("", net.ParseIP("149.154.167.51")); got.Name() != "awg" {
-		t.Errorf("telegram IP: %s, хочу awg", got.Name())
+		t.Errorf("telegram IP: %s, want awg", got.Name())
 	}
 	// domain match when both a domain and an IP are present (the domain wins —
 	// the client sent a hostname, so resolution happens at the output)
 	if got := r.Resolve("youtube.com", net.ParseIP("8.8.8.8")); got.Name() != "xray" {
-		t.Errorf("домен+IP: %s, хочу xray", got.Name())
+		t.Errorf("domain+IP: %s, want xray", got.Name())
 	}
 	// nothing matched → default
 	if got := r.Resolve("example.org", nil); got.Name() != "direct" {
-		t.Errorf("default: %s, хочу direct", got.Name())
+		t.Errorf("default: %s, want direct", got.Name())
 	}
 }

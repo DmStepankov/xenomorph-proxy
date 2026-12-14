@@ -59,7 +59,7 @@ func serveLoop(ctx context.Context, ln net.Listener, log *logx.Logger, handle fu
 		go func() {
 			defer func() {
 				if r := recover(); r != nil {
-					log.Errorf("паника на соединении: %v", r)
+					log.Errorf("panic on connection: %v", r)
 				}
 				conn.Close()
 			}()
@@ -105,7 +105,7 @@ func dialTarget(ctx context.Context, r *router.Router, host, port string, allowP
 	}
 	target := net.JoinHostPort(host, port)
 	if !allowPrivate && checkPrivate(host) {
-		return nil, nil, "", fmt.Errorf("цель в приватной сети запрещена (allow_private=false)")
+		return nil, nil, "", fmt.Errorf("private network target forbidden (allow_private=false)")
 	}
 	ip := net.ParseIP(host)
 	out := r.Resolve(host, ip)
@@ -146,7 +146,7 @@ func (h *httpListener) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	h.log.Infof("HTTP-прокси слушает %s", h.cfg.Listen)
+	h.log.Infof("HTTP proxy listening on %s", h.cfg.Listen)
 	h.up.Store(true)
 	defer h.up.Store(false)
 	serveLoop(ctx, ln, h.log, h.handle)

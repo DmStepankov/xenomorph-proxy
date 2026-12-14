@@ -46,7 +46,7 @@ func BuildOne(cfg config.OutputConfig, root *logx.Root) (router.Output, error) {
 	case "wss":
 		o, err = NewWSS(cfg, log)
 	default:
-		return nil, fmt.Errorf("output %q: неизвестный тип %q", cfg.Name, cfg.Type)
+		return nil, fmt.Errorf("output %q: unknown type %q", cfg.Name, cfg.Type)
 	}
 	if err != nil {
 		return nil, fmt.Errorf("output %q: %w", cfg.Name, err)
@@ -73,7 +73,7 @@ func (e *EnabledOutput) Enabled() bool      { return e.enabled.Load() }
 
 func (e *EnabledOutput) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if !e.enabled.Load() {
-		return nil, fmt.Errorf("плагин %q выведен из эксплуатации", e.Name())
+		return nil, fmt.Errorf("plugin %q has been decommissioned", e.Name())
 	}
 	return e.Output.DialContext(ctx, network, addr)
 }

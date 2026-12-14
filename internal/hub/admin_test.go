@@ -23,13 +23,13 @@ func TestAdminAuth(t *testing.T) {
 		mutate func(*http.Request)
 		want   int
 	}{
-		{"без токена в конфиге — открыто", "", func(*http.Request) {}, http.StatusNoContent},
-		{"нет учётки", token, func(*http.Request) {}, http.StatusUnauthorized},
+		{"no token in config — open", "", func(*http.Request) {}, http.StatusNoContent},
+		{"no credentials", token, func(*http.Request) {}, http.StatusUnauthorized},
 		{"bearer", token, func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+token) }, http.StatusNoContent},
 		{"query", token, func(r *http.Request) { r.URL.RawQuery = "token=" + token }, http.StatusNoContent},
-		{"чужой bearer", token, func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") }, http.StatusUnauthorized},
-		{"чужой query", token, func(r *http.Request) { r.URL.RawQuery = "token=nope" }, http.StatusUnauthorized},
-		{"пустой bearer при токене", token, func(r *http.Request) { r.Header.Set("Authorization", "Bearer ") }, http.StatusUnauthorized},
+		{"foreign bearer", token, func(r *http.Request) { r.Header.Set("Authorization", "Bearer nope") }, http.StatusUnauthorized},
+		{"foreign query", token, func(r *http.Request) { r.URL.RawQuery = "token=nope" }, http.StatusUnauthorized},
+		{"empty bearer with token set", token, func(r *http.Request) { r.Header.Set("Authorization", "Bearer ") }, http.StatusUnauthorized},
 	}
 	for _, tc := range cases {
 		req := httptest.NewRequest(http.MethodGet, "/api/status", nil)
@@ -39,7 +39,7 @@ func TestAdminAuth(t *testing.T) {
 		rec := httptest.NewRecorder()
 		adminWithToken(tc.token).auth(ok)(rec, req)
 		if rec.Code != tc.want {
-			t.Errorf("%s: код %d, ожидался %d", tc.name, rec.Code, tc.want)
+			t.Errorf("%s: got %d, want %d", tc.name, rec.Code, tc.want)
 		}
 	}
 }

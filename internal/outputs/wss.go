@@ -55,20 +55,20 @@ type wssOutput struct {
 // NewWSS — the client factory (exported for end-to-end chain tests).
 func NewWSS(cfg config.OutputConfig, log *logx.Logger) (router.Output, error) {
 	if cfg.WSSUrl == "" {
-		return nil, fmt.Errorf("не задан url (wss://хост[:порт]/<токен>)")
+		return nil, fmt.Errorf("url is not set (wss://host[:port]/<token>)")
 	}
 	u, err := url.Parse(cfg.WSSUrl)
 	if err != nil {
 		return nil, fmt.Errorf("url: %w", err)
 	}
 	if u.Scheme != "wss" && u.Scheme != "ws" {
-		return nil, fmt.Errorf("схема %q: нужна wss:// (ws — только для тестов)", u.Scheme)
+		return nil, fmt.Errorf("scheme %q: wss:// is required (ws is for tests only)", u.Scheme)
 	}
 	if u.Host == "" {
-		return nil, fmt.Errorf("url без хоста")
+		return nil, fmt.Errorf("url has no host")
 	}
 	if len(strings.TrimPrefix(u.Path, "/")) < 32 {
-		return nil, fmt.Errorf("токен в пути: минимум 32 символа")
+		return nil, fmt.Errorf("token in path: minimum 32 characters")
 	}
 	if u.Port() == "" {
 		u.Host = u.Host + ":443"
@@ -108,12 +108,12 @@ func (w *wssOutput) Kind() string { return "wss" }
 
 func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	if network != "tcp" && network != "tcp4" && network != "tcp6" {
-		return nil, fmt.Errorf("wss: сеть %q не поддерживается", network)
+		return nil, fmt.Errorf("wss: network %q is not supported", network)
 	}
 
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
-		return nil, fmt.Errorf("wss: адрес %q: %w", addr, err)
+		return nil, fmt.Errorf("wss: address %q: %w", addr, err)
 	}
 	port, err := parsePort(portStr)
 	if err != nil {
@@ -138,8 +138,8 @@ func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.
 		if resp != nil {
 			status = fmt.Sprintf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 		}
-		w.setErr(fmt.Sprintf("upgrade: %v (ответ: %s)", err, status))
-		return nil, fmt.Errorf("wss: upgrade %q: %v (ответ: %s)", w.u.Host, err, status)
+		w.setErr(fmt.Sprintf("upgrade: %v (response: %s)", err, status))
+		return nil, fmt.Errorf("wss: upgrade %q: %v (response: %s)", w.u.Host, err, status)
 	}
 	ws.SetReadLimit(wssFrameLimit)
 
@@ -157,8 +157,8 @@ func (w *wssOutput) DialContext(ctx context.Context, network, addr string) (net.
 	if err := ws.WriteMessage(websocket.BinaryMessage, enc); err != nil {
 		ws.Close()
 		w.failed.Add(1)
-		w.setErr("кадр адреса: " + err.Error())
-		return nil, fmt.Errorf("wss: кадр адреса: %w", err)
+		w.setErr("address frame: " + err.Error())
+		return nil, fmt.Errorf("wss: address frame: %w", err)
 	}
 
 	w.dials.Add(1)

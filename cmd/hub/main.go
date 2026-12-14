@@ -22,11 +22,11 @@ import (
 )
 
 var (
-	configPath = flag.String("c", "config.yaml", "путь к конфигурации")
-	checkOnly  = flag.Bool("check", false, "проверить конфигурацию и выйти")
-	genWebSec  = flag.Bool("gen-websecret", false, "сгенерировать секрет Telegram WEB proxy (hex 16 байт)")
-	genMTSec   = flag.Bool("gen-mtsecret", false, "сгенерировать секрет MTProto proxy")
-	showVer    = flag.Bool("v", false, "версия")
+	configPath = flag.String("c", "config.yaml", "path to configuration")
+	checkOnly  = flag.Bool("check", false, "validate configuration and exit")
+	genWebSec  = flag.Bool("gen-websecret", false, "generate Telegram WEB proxy secret (hex 16 bytes)")
+	genMTSec   = flag.Bool("gen-mtsecret", false, "generate MTProto proxy secret")
+	showVer    = flag.Bool("v", false, "print version")
 )
 
 func main() {
@@ -54,16 +54,16 @@ func main() {
 
 	if *checkOnly {
 		if _, err := hub.New(*configPath); err != nil {
-			fmt.Fprintf(os.Stderr, "ошибка конфигурации: %v\n", err)
+			fmt.Fprintf(os.Stderr, "configuration error: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Println("конфигурация корректна")
+		fmt.Println("configuration valid")
 		return
 	}
 
 	h, err := hub.New(*configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "запуск невозможен: %v\n", err)
+		fmt.Fprintf(os.Stderr, "cannot start: %v\n", err)
 		os.Exit(1)
 	}
 

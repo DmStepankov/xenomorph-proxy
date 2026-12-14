@@ -27,7 +27,7 @@ import (
 // Call on the main thread (macOS requires the main thread for NSStatusItem).
 func (h *Hub) RunTray(ctx context.Context, cancel context.CancelFunc) {
 	if !traySupported() {
-		h.root.Named("tray").Infof("графическая сессия не обнаружена — семафор в трее отключён")
+		h.root.Named("tray").Infof("no graphical session detected — tray semaphore disabled")
 		<-ctx.Done()
 		return
 	}
@@ -57,7 +57,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	h.trayMux.Lock()
 	h.trayPlugins = make(map[string]*systray.MenuItem)
 	h.trayMux.Unlock()
-	mVersion := systray.AddMenuItem(fmt.Sprintf("xenomorph-proxy v.%s", version), "версия")
+	mVersion := systray.AddMenuItem(fmt.Sprintf("xenomorph-proxy v.%s", version), "version")
 	mVersion.Disable()
 	mStatus := systray.AddMenuItem("", "")
 	mStatus.Disable()
@@ -66,18 +66,18 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	// plugin toggles (created from the startup config; click = on/off)
 	h.trayMux.Lock()
 	for name := range h.outputs {
-		it := systray.AddMenuItem("⚙ "+name, "тумблер плагина «"+name+"»")
+		it := systray.AddMenuItem("⚙ "+name, "plugin toggle \""+name+"\"")
 		h.trayPlugins[name] = it
 	}
 	h.trayMux.Unlock()
 	systray.AddSeparator()
 
-	mUI := systray.AddMenuItem("Открыть UI", "веб-админка")
-	mLog := systray.AddMenuItem("Логи", "живые логи в веб-админке")
-	mLogFile := systray.AddMenuItem("Файл лога", "открыть каталог с логом")
+	mUI := systray.AddMenuItem("Open UI", "web admin panel")
+	mLog := systray.AddMenuItem("Logs", "live logs in the web admin panel")
+	mLogFile := systray.AddMenuItem("Log file", "open the log directory")
 	systray.AddSeparator()
-	mRestart := systray.AddMenuItem("Перезапустить сервис", "graceful выход, супервизор поднимет")
-	mQuit := systray.AddMenuItem("Выход", "остановить хаб")
+	mRestart := systray.AddMenuItem("Restart service", "graceful exit, the supervisor will restart it")
+	mQuit := systray.AddMenuItem("Quit", "stop the hub")
 
 	openUI := func() {
 		url := adminUIURL(h.cfg.Admin.Listen, h.cfg.Admin.Token)
@@ -113,7 +113,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 	}()
 	go func() {
 		for range mQuit.ClickedCh {
-			h.root.Named("tray").Infof("выход по запросу из трея")
+			h.root.Named("tray").Infof("quit requested from the tray")
 			cancel()
 			systray.Quit()
 		}
@@ -123,7 +123,7 @@ func (h *Hub) trayOnReady(ctx context.Context, cancel context.CancelFunc) {
 		go func() {
 			for range it.ClickedCh {
 				if err := h.SetOutputEnabled(name, !h.IsOutputEnabled(name)); err != nil {
-					h.root.Named("tray").Errorf("тумблер %s: %v", name, err)
+					h.root.Named("tray").Errorf("toggle %s: %v", name, err)
 				}
 				h.trayRefresh(mStatus)
 			}
@@ -154,23 +154,23 @@ func (h *Hub) trayRefresh(mStatus *systray.MenuItem) {
 		}
 	}
 	if gaps := h.TelegramGaps(); down == 0 && len(gaps) > 0 {
-		mStatus.SetTitle(fmt.Sprintf("🟡 телеграм-список неполон: %s", strings.Join(gaps, ", ")))
+		mStatus.SetTitle(fmt.Sprintf("🟡 telegram list incomplete: %s", strings.Join(gaps, ", ")))
 		h.traySetIcon(h.trayIconColor(color.RGBA{210, 153, 34, 255}))
-		systray.SetTooltip("xenomorph-proxy: заявленные TG-подсети не покрыты CIDR-списком")
+		systray.SetTooltip("xenomorph-proxy: declared TG subnets are not covered by the CIDR list")
 	} else if down > 0 {
-		mStatus.SetTitle(fmt.Sprintf("🔴 слушателей down: %d", down))
+		mStatus.SetTitle(fmt.Sprintf("🔴 listeners down: %d", down))
 		h.traySetIcon(h.trayIconColor(color.RGBA{248, 81, 73, 255}))
-		systray.SetTooltip(fmt.Sprintf("xenomorph-proxy: слушателей down: %d", down))
+		systray.SetTooltip(fmt.Sprintf("xenomorph-proxy: listeners down: %d", down))
 	} else {
-		mStatus.SetTitle("🟢 все слушатели подняты")
+		mStatus.SetTitle("🟢 all listeners up")
 		h.traySetIcon(h.trayIconColor(color.RGBA{63, 185, 80, 255}))
-		systray.SetTooltip("xenomorph-proxy: все слушатели подняты")
+		systray.SetTooltip("xenomorph-proxy: all listeners up")
 	}
 	// plugin markers via toggles
 	for name := range h.outputs {
-		state := "включен"
+		state := "enabled"
 		if !h.IsOutputEnabled(name) {
-			state = "ВЫВЕДЕН"
+			state = "DISABLED"
 		}
 		if h.trayMux.Lock(); h.trayPlugins != nil {
 			if it, ok := h.trayPlugins[name]; ok {

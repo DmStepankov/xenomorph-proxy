@@ -58,7 +58,7 @@ func newAmneziaWG(cfg config.OutputConfig, log *logx.Logger) (*awgOutput, error)
 		localAddrs = append(localAddrs, p.Addr())
 	}
 	if len(localAddrs) == 0 {
-		return nil, fmt.Errorf("conf: не задан Address в [Interface]")
+		return nil, fmt.Errorf("conf: Address is not set in [Interface]")
 	}
 
 	var dnsAddrs []netip.Addr
@@ -85,7 +85,7 @@ func newAmneziaWG(cfg config.OutputConfig, log *logx.Logger) (*awgOutput, error)
 	dev := awgdevice.NewDevice(tunDev, awgconn.NewDefaultBind(), awgdevice.NewLogger(awgdevice.LogLevelError, "awg"))
 
 	for _, k := range conf.unknown {
-		log.Warnf("conf: ключ [Interface] %q не поддержан и проигнорирован — при расхождении с сервером возможна молчаливая глухота хендшейка", k)
+		log.Warnf("conf: [Interface] key %q is not supported and ignored — if it differs from the server, the handshake may fail silently", k)
 	}
 	uapi := conf.uapi()
 	if err := dev.IpcSet(uapi); err != nil {
@@ -98,7 +98,7 @@ func newAmneziaWG(cfg config.OutputConfig, log *logx.Logger) (*awgOutput, error)
 	}
 
 	out := &awgOutput{name: cfg.Name, dev: dev, tnet: tnet, log: log, started: time.Now()}
-	log.Infof("туннель поднят: локальный адрес %v, dns %v, mtu %d", localAddrs, dnsAddrs, mtu)
+	log.Infof("tunnel is up: local address %v, dns %v, mtu %d", localAddrs, dnsAddrs, mtu)
 	return out, nil
 }
 
@@ -155,7 +155,7 @@ func (a *awgOutput) LastError() string {
 		return e
 	}
 	if _, ok := a.handshakeAge(); !ok && atomic.LoadUint64(&a.dials) > 0 {
-		return "нет хендшейка с сервером: проверьте, что ВСЕ параметры обфускации/HeaderProtectionKey совпадают с серверными (кроме Jc/Jmin/Jmax)"
+		return "no handshake from the server: make sure ALL obfuscation/HeaderProtectionKey parameters match the server side (except Jc/Jmin/Jmax)"
 	}
 	return ""
 }
@@ -170,9 +170,9 @@ func (a *awgOutput) DialContext(ctx context.Context, network, addr string) (net.
 	if host, _, err := net.SplitHostPort(addr); err == nil {
 		if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
 			atomic.AddUint64(&a.failed, 1)
-			a.lastErrVal.Store(time.Now().Format("15:04:05") + " v6-цель " + addr + " недостижима (туннель v4-only)")
+			a.lastErrVal.Store(time.Now().Format("15:04:05") + " v6 target " + addr + " is unreachable (tunnel is v4-only)")
 			a.lastErrAt.Store(time.Now())
-			return nil, fmt.Errorf("awg: v6-цель %q недостижима (туннель v4-only)", addr)
+			return nil, fmt.Errorf("awg: v6 target %q is unreachable (tunnel is v4-only)", addr)
 		}
 	}
 	atomic.AddUint64(&a.dials, 1)
@@ -235,7 +235,7 @@ var awgIgnoredKeys = map[string]bool{
 func parseAWGConf(path string) (*awgConf, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, fmt.Errorf("чтение %s: %w", path, err)
+		return nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 	c := &awgConf{iface: map[string]string{}}
 	known := map[string]bool{}
@@ -294,7 +294,7 @@ func parseAWGConf(path string) (*awgConf, error) {
 		}
 	}
 	if c.privateKey == "" || c.peerPublicKey == "" || c.endpoint == "" || len(c.allowedIPs) == 0 {
-		return nil, fmt.Errorf("conf %s: нужны PrivateKey, PublicKey, Endpoint и AllowedIPs в [Peer]", path)
+		return nil, fmt.Errorf("conf %s: PrivateKey, PublicKey, Endpoint and AllowedIPs are required in [Peer]", path)
 	}
 	return c, nil
 }

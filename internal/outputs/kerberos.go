@@ -100,8 +100,8 @@ func (k *kerberosOutput) getTokenViaCurl(target string) ([]byte, error) {
 		}
 	}
 	if len(tokens) == 0 {
-		k.log.Debugf("curl verbose (%d байт): %.300s", len(output), output)
-		return nil, fmt.Errorf("SPNEGO-токен не найден в выводе curl (проверьте kinit и билет Kerberos)")
+		k.log.Debugf("curl verbose (%d bytes): %.300s", len(output), output)
+		return nil, fmt.Errorf("SPNEGO token not found in curl output (check kinit and the Kerberos ticket)")
 	}
 	// the last token is the final authorization attempt (the first is an empty challenge)
 	return []byte(tokens[len(tokens)-1]), nil
@@ -164,9 +164,9 @@ func (k *kerberosOutput) DialContext(ctx context.Context, network, addr string) 
 		pconn.Close()
 		atomic.AddUint64(&k.failed, 1)
 		k.lastError.Store(time.Now().Format("15:04:05") + " " + status.Status)
-		return nil, fmt.Errorf("upstream отклонил: %s", status.Status)
+		return nil, fmt.Errorf("upstream rejected: %s", status.Status)
 	}
-	k.log.Debugf("CONNECT %s: OK (%d-байт токен)", addr, len(token))
+	k.log.Debugf("CONNECT %s: OK (%d-byte token)", addr, len(token))
 	// some bytes may have settled in the bufio — return a wrapper so nothing is lost
 	return &bufferedConn{Conn: pconn, br: br}, nil
 }

@@ -55,7 +55,7 @@ func TestParseAWGConfV31(t *testing.T) {
 		"allowed_ip=::/0",
 	} {
 		if !strings.Contains(u, want+"\n") {
-			t.Errorf("uapi без %q:\n%s", want, u)
+			t.Errorf("uapi without %q:\n%s", want, u)
 		}
 	}
 }

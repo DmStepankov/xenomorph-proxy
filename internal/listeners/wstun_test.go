@@ -27,7 +27,7 @@ func (s *stubOutput) Name() string { return s.name }
 func (s *stubOutput) Kind() string { return "stub" }
 func (s *stubOutput) DialContext(_ context.Context, _, _ string) (net.Conn, error) {
 	if s.fail {
-		return nil, errors.New("цель недостижима (заглушка)")
+		return nil, errors.New("target unreachable (stub)")
 	}
 	a, b := net.Pipe()
 	s.conn = a
@@ -101,7 +101,7 @@ func TestWSSRoundTrip(t *testing.T) {
 	}
 	defer conn.Close()
 
-	msg := []byte("hello через туннель")
+	msg := []byte("hello through tunnel")
 	if _, err := conn.Write(msg); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -113,7 +113,7 @@ func TestWSSRoundTrip(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	if string(buf) != string(msg) {
-		t.Fatalf("эхо не совпало: %q", buf)
+		t.Fatalf("echo mismatch: %q", buf)
 	}
 }
 
@@ -130,7 +130,7 @@ func TestWSSBadToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := c.DialContext(context.Background(), "tcp", "example.com:443"); err == nil || !strings.Contains(err.Error(), "403") {
-		t.Fatalf("ожидался 403, получено: %v", err)
+		t.Fatalf("expected 403, got: %v", err)
 	}
 }
 
@@ -141,15 +141,15 @@ func TestWSSDialErrorFrame(t *testing.T) {
 	c := newTestClient(t, w.Addr())
 	conn, err := c.DialContext(context.Background(), "tcp", "203.0.113.1:1") // TEST-NET-3, not private
 	if err != nil {
-		t.Fatalf("dial (ожидался возврат без ошибки): %v", err)
+		t.Fatalf("dial (expected success without error): %v", err)
 	}
 	defer conn.Close()
 	buf := make([]byte, 256)
 	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Read(buf); err == nil || !strings.Contains(err.Error(), "недостижима") {
-		t.Fatalf("ожидалась кадр-ошибка, получено: %v", err)
+	if _, err := conn.Read(buf); err == nil || !strings.Contains(err.Error(), "unreachable") {
+		t.Fatalf("expected frame error, got: %v", err)
 	}
 }
 
@@ -167,8 +167,8 @@ func TestWSSPrivateBlocked(t *testing.T) {
 	if err := conn.SetReadDeadline(time.Now().Add(3 * time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := conn.Read(buf); err == nil || !strings.Contains(err.Error(), "приватной") {
-		t.Fatalf("ожидался запрет приватной цели, получено: %v", err)
+	if _, err := conn.Read(buf); err == nil || !strings.Contains(err.Error(), "private") {
+		t.Fatalf("expected private target rejection, got: %v", err)
 	}
 }
 
@@ -190,6 +190,6 @@ func TestWSSFrameLimit(t *testing.T) {
 	}
 	_, rerr := conn.Read(buf)
 	if werr == nil && rerr == nil {
-		t.Fatal("ожидался разрыв после превышения лимита кадра (write или read)")
+		t.Fatal("expected disconnect after frame limit exceeded (write or read)")
 	}
 }

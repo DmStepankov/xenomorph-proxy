@@ -73,17 +73,17 @@ type hopperOutput struct {
 // defense after config.Validate).
 func newHopper(cfg config.OutputConfig, log *logx.Logger) (*hopperOutput, error) {
 	if cfg.Hop.Secret == "" {
-		return nil, fmt.Errorf("не задан hop.secret")
+		return nil, fmt.Errorf("hop.secret is not set")
 	}
 	if len(cfg.Hop.Fronts) == 0 {
-		return nil, fmt.Errorf("нужен хотя бы один hop.fronts")
+		return nil, fmt.Errorf("at least one hop.fronts is required")
 	}
 	slot := cfg.Hop.Slot
 	if slot == 0 {
 		slot = defaultHopSlot
 	}
 	if slot < 10*time.Second {
-		return nil, fmt.Errorf("hop.slot %v слишком мал (минимум 10s)", slot)
+		return nil, fmt.Errorf("hop.slot %v is too small (minimum 10s)", slot)
 	}
 	probeTarget := cfg.Hop.ProbeTarget
 	if probeTarget == "" {
@@ -103,7 +103,7 @@ func newHopper(cfg config.OutputConfig, log *logx.Logger) (*hopperOutput, error)
 			fc.Name = fname
 		}
 		if fc.Type == "hopper" {
-			return nil, fmt.Errorf("фронт %q: вложенный hopper не поддерживается", fname)
+			return nil, fmt.Errorf("front %q: nested hopper is not supported", fname)
 		}
 		var out router.Output
 		var err error
@@ -117,10 +117,10 @@ func newHopper(cfg config.OutputConfig, log *logx.Logger) (*hopperOutput, error)
 		case "wss":
 			out, err = NewWSS(fc.OutputConfig, log.Named(fname))
 		default:
-			return nil, fmt.Errorf("фронт %q: неизвестный тип %q", fname, fc.Type)
+			return nil, fmt.Errorf("front %q: unknown type %q", fname, fc.Type)
 		}
 		if err != nil {
-			return nil, fmt.Errorf("фронт %q: %w", fname, err)
+			return nil, fmt.Errorf("front %q: %w", fname, err)
 		}
 		enabled := fc.Enabled == nil || *fc.Enabled
 		h.fronts = append(h.fronts, hopperFront{name: fname, priority: fc.Priority, out: out, enabled: enabled})
@@ -202,11 +202,11 @@ func (h *hopperOutput) selectFront(now time.Time) (int, bool, string) {
 		prevLvl, newLvl := h.fronts[prev].priority, h.fronts[idx].priority
 		switch {
 		case newLvl > prevLvl:
-			reason = "деградация уровня"
+			reason = "front level degradation"
 		case newLvl < prevLvl:
-			reason = "возврат на верхний уровень"
+			reason = "back to top level"
 		default:
-			reason = "слот"
+			reason = "slot"
 		}
 	}
 	return idx, reason != "", reason
@@ -217,7 +217,7 @@ func (h *hopperOutput) DialContext(ctx context.Context, network, addr string) (n
 
 	idx, rotated, reason := h.selectFront(h.nowFn())
 	if rotated {
-		h.log.Infof("hopper %q: фронт → %q (причина: %s)", h.name, h.fronts[idx].name, reason)
+		h.log.Infof("hopper %q: front → %q (reason: %s)", h.name, h.fronts[idx].name, reason)
 	}
 
 	order := h.dialOrder(h.slotCounter(h.nowFn()))
@@ -242,7 +242,7 @@ func (h *hopperOutput) DialContext(ctx context.Context, network, addr string) (n
 		if err != nil {
 			h.errAt[fi] = h.nowFn()
 			errs = append(errs, fmt.Sprintf("%s: %v", f.name, err))
-			h.log.Infof("hopper %q: фронт %q не ответил (%v) — сдвиг к следующему", h.name, f.name, err)
+			h.log.Infof("hopper %q: front %q did not respond (%v) — shifting to the next one", h.name, f.name, err)
 			continue
 		}
 		h.dials.Add(1)
@@ -253,7 +253,7 @@ func (h *hopperOutput) DialContext(ctx context.Context, network, addr string) (n
 	}
 
 	h.failed.Add(1)
-	msg := "все фронты недоступны: " + strings.Join(errs, "; ")
+	msg := "all fronts are unavailable: " + strings.Join(errs, "; ")
 	h.lastError.Store(msg)
 	h.lastErrAt.Store(h.nowFn())
 	return nil, fmt.Errorf("hopper %q: %s", h.name, strings.Join(errs, "; "))
@@ -287,7 +287,7 @@ func (h *hopperOutput) probeFronts() {
 		}
 		_ = conn.Close()
 		h.errAt[i] = time.Time{}
-		h.log.Infof("hopper %q: проба: фронт %q снова отвечает — ротация вернётся в его слот", h.name, f.name)
+		h.log.Infof("hopper %q: probe: front %q responds again — rotation will return to its slot", h.name, f.name)
 	}
 }
 
